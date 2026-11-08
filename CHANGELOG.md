@@ -10,6 +10,12 @@
   timeline starts at the modification time of its `commondir` file (FR-4). No
   ref, namespace, or protocol field changes, and the old refs stay until a
   person drops the namespace.
+- The `agent-snap` binary answers `snapshot.retention_report` with a read-only
+  report of every snapshot namespace in the repository (FR-17), at most 100 per
+  page. It writes nothing. `SnapClient.retentionReport` calls it. The CLI and the
+  host tools do not yet. No JSONL method deletes a ref, and a test in
+  `internal/protocol` fails when the dispatcher gains a method that its closed
+  list does not hold.
 - `snapshot.restore_plan` blocks a written path (a create, modify, or type
   change) as `name_collision` when the working tree folds case and a parent
   directory of the path exists on disk only under a spelling that differs by
