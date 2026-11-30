@@ -66,6 +66,7 @@ jobs:
           echo "${GIT_FLOOR_SHA256}  $RUNNER_TEMP/git.tar.xz" | sha256sum -c -
           tar -xJf "$RUNNER_TEMP/git.tar.xz" -C "$RUNNER_TEMP"
           make -C "$RUNNER_TEMP/git-${GIT_FLOOR}" -j"$(nproc)" prefix="$RUNNER_TEMP/git-floor" \
+            CFLAGS="-O2 -std=gnu17" \
             NO_OPENSSL=1 NO_CURL=1 NO_EXPAT=1 NO_TCLTK=1 NO_GETTEXT=1 NO_PERL=1 NO_PYTHON=1 install
           echo "$RUNNER_TEMP/git-floor/bin" >> "$GITHUB_PATH"
       - name: the floor Git is the one the tests run
