@@ -44,6 +44,35 @@ jobs:
           name: agent-snap-${{ matrix.os }}
           path: bin/agent-snap*
 
+  git-floor:
+    name: Restore suite on the Git floor (Linux, Git 2.30)
+    runs-on: ubuntu-latest
+    env:
+      GIT_FLOOR: "2.30.2"
+      GIT_FLOOR_SHA256: "41f7d90c71f9476cd387673fcb10ce09ccbed67332436a4cc58d7af32c355faa"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.x"
+      - name: build Git ${{ env.GIT_FLOOR }} from source
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zlib1g-dev xz-utils
+          curl -fsSL -o "$RUNNER_TEMP/git.tar.xz" "https://mirrors.edge.kernel.org/pub/software/scm/git/git-${GIT_FLOOR}.tar.xz"
+          echo "${GIT_FLOOR_SHA256}  $RUNNER_TEMP/git.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/git.tar.xz" -C "$RUNNER_TEMP"
+          make -C "$RUNNER_TEMP/git-${GIT_FLOOR}" -j"$(nproc)" prefix="$RUNNER_TEMP/git-floor" \
+            NO_OPENSSL=1 NO_CURL=1 NO_EXPAT=1 NO_TCLTK=1 NO_GETTEXT=1 NO_PERL=1 NO_PYTHON=1 install
+          echo "$RUNNER_TEMP/git-floor/bin" >> "$GITHUB_PATH"
+      - name: the floor Git is the one the tests run
+        run: git --version | grep -q "^git version 2\.30\."
+      - name: restore suite
+        run: go test ./internal/snapshot/ -run '^(TestRestore|TestPlan|TestCheckGitVersion)' -count=1
+
   bun:
     name: TypeScript adapters on Bun (${{ matrix.os }})
     strategy:
