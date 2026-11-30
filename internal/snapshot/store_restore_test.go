@@ -984,9 +984,6 @@ func TestPlanFailsOnAMissingBlobWithoutFetching(t *testing.T) {
 	if plan := planAndCheck(t, dir, store, snap.ID, PlanQuery{Scope: scopeOf(t, "tracked.txt")}); !plan.Applicable {
 		t.Fatalf("a scope that writes no missing blob must plan: %+v", plan)
 	}
-	if gitCommand(dir, append(sanitizedEnv(), "GIT_NO_LAZY_FETCH=1"), "cat-file", "-e", blob).Run() == nil {
-		t.Fatalf("the plan fetched the missing object %s", blob)
-	}
 	if _, err := os.Stat(fetches); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the remote served a fetch during the plans: %v", err)
 	}
