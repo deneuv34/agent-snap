@@ -498,11 +498,36 @@ func TestCreateDoesNotRetryOtherAddFailures(t *testing.T) {
 	}
 }
 
+// commonGitDir and gitPath make the path absolute themselves, because
+// rev-parse --path-format=absolute arrived in Git 2.31 and the floor is 2.30.
+// A symbolic link in the directory part is resolved, as Git resolves it.
+func commonGitDir(t *testing.T, dir string) string {
+	t.Helper()
+	return absoluteGitPath(t, dir, git(t, dir, "rev-parse", "--git-common-dir"))
+}
+
+func gitPath(t *testing.T, dir, name string) string {
+	t.Helper()
+	return absoluteGitPath(t, dir, git(t, dir, "rev-parse", "--git-path", name))
+}
+
+func absoluteGitPath(t *testing.T, dir, printed string) string {
+	t.Helper()
+	if !filepath.IsAbs(printed) {
+		printed = filepath.Join(dir, printed)
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(printed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(parent, filepath.Base(printed))
+}
+
 // Modification times are left out, because Git refreshes the modification
 // time of an object it would otherwise write again.
 func gitDirFiles(t *testing.T, dir string) map[string]string {
 	t.Helper()
-	root := git(t, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	root := commonGitDir(t, dir)
 	files := map[string]string{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
