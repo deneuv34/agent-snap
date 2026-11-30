@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- `snapshot.create` retries when another process deleted `latest` after the
+  create read it, and the new snapshot's parent is then `HEAD` (FR-2, FR-6).
+  Before, the create failed with `unable to resolve reference`. A `latest` that
+  holds no object ID still fails at once. One create sends at most 32
+  transactions for all its retries on `latest`, then fails with `-32603` and
+  Git's message. Before, the retry had no bound. A create waits up to 1 s for a
+  reftable lock, as it does for a files lock. The `-32603` message for a held
+  snapshot ref lock now says that a drop or another create may hold it and that
+  the create can run again. The text before it is unchanged. No ref, namespace,
+  or protocol field changes. See docs/DIAGNOSTICS.md.
 - A linked worktree added under a removed worktree's name no longer inherits
   that worktree's snapshots. `snapshot.list` leaves them out,
   `snapshot.get`, `snapshot.diff`, and `snapshot.restore_plan` answer `-32001`

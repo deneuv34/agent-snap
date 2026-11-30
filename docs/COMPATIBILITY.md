@@ -239,6 +239,13 @@ Namespace: `refs/agent-snapshots/`. Callers never construct these paths; only
 and diff never move `HEAD`, write the real index, or write the working tree;
 get and diff also write no refs or objects.
 
+`snapshot.create` re-reads and retries when another process moved `latest`,
+created it, or deleted it between the create's read and its transaction. After
+a deletion the new snapshot's parent is `HEAD`. One create sends at most 32
+such transactions, then fails with `-32603`. A held snapshot ref lock fails the
+create after 1 s on both ref backends. A Git that does not know
+`reftable.lockTimeout` ignores it and waits for its own reftable lock timeout.
+
 ### Replace refs and `core.worktree`
 
 After 0.1.0, every Git command that Blink runs in a repository reads objects

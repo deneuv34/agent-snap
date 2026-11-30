@@ -388,7 +388,7 @@ func TestCommitRefsRejectsStaleLatestValue(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	committed, err := store.commitRefs(context.Background(), "20260101T000000.000000000Z-stale", snap.Commit, store.zeroOID, nil)
+	committed, _, err := store.commitRefs(context.Background(), "20260101T000000.000000000Z-stale", snap.Commit, store.zeroOID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +399,7 @@ func TestCommitRefsRejectsStaleLatestValue(t *testing.T) {
 		t.Fatalf("latest must be unchanged after failed CAS: got %s want %s", got, snap.Commit)
 	}
 
-	committed, err = store.commitRefs(context.Background(), "20260101T000000.000000000Z-ok", snap.Commit, snap.Commit, nil)
+	committed, _, err = store.commitRefs(context.Background(), "20260101T000000.000000000Z-ok", snap.Commit, snap.Commit, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -822,7 +822,7 @@ func TestRetryAndRefusalMatchersFireBehindStandardErrorPastTheCap(t *testing.T) 
 		store := newStore(t, dir)
 		first := create(t, store, "first")
 		noisyGit(t)
-		moved, err := store.commitRefs(context.Background(), "20260102T030405.000000006Z-abcdefabcdef", first.Commit, "", nil)
+		moved, _, err := store.commitRefs(context.Background(), "20260102T030405.000000006Z-abcdefabcdef", first.Commit, "", nil)
 		if err != nil || moved {
 			t.Fatalf("commitRefs against a moved latest = %v, %v; want false and no error", moved, err)
 		}
