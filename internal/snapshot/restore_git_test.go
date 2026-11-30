@@ -26,22 +26,22 @@ const (
 	coreGroupEnv    = "AGENT_SNAP_TEST_CORE_GROUP"
 )
 
+// childModes maps a marker argument to code that the test binary runs as a
+// child process instead of the tests. A test file registers its own in init.
+var childModes = map[string]func(args []string) error{
+	printSessionArg: func([]string) error { return printSession() },
+	restoreCoreArg:  func(args []string) error { return runRestoreCore(args[0], args[1], args[2]) },
+}
+
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
-		var err error
-		switch os.Args[1] {
-		case printSessionArg:
-			err = printSession()
-		case restoreCoreArg:
-			err = runRestoreCore(os.Args[2], os.Args[3], os.Args[4])
-		default:
-			os.Exit(m.Run())
+		if mode, ok := childModes[os.Args[1]]; ok {
+			if err := mode(os.Args[2:]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			os.Exit(0)
 		}
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }

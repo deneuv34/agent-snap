@@ -173,16 +173,35 @@ type computedPlan struct {
 	blockers   []RepoBlocker
 }
 
+func (c capture) listings(ctx context.Context, snapTree string) (cur, tgt listing, err error) {
+	if cur, err = c.ev.listTree(ctx, c.current); err != nil {
+		return nil, nil, err
+	}
+	if tgt, err = c.ev.listTree(ctx, snapTree); err != nil {
+		return nil, nil, err
+	}
+	return cur, tgt, nil
+}
+
+// resultTreeOf recomputes the tree that a restore of snapTree within scope
+// leaves, from the tree the capture holds.
+func (c capture) resultTreeOf(ctx context.Context, scope Scope, snapTree string, newHash func() hash.Hash) (string, error) {
+	if scope.whole() {
+		return snapTree, nil
+	}
+	cur, tgt, err := c.listings(ctx, snapTree)
+	if err != nil {
+		return "", err
+	}
+	return buildPlan(scope, cur, tgt).resultTree(newHash), nil
+}
+
 func (c capture) computePlan(ctx context.Context, scope Scope, snapTree string) (computedPlan, error) {
 	state, err := c.op.readWorktree(ctx)
 	if err != nil {
 		return computedPlan{}, err
 	}
-	cur, err := c.ev.listTree(ctx, c.current)
-	if err != nil {
-		return computedPlan{}, err
-	}
-	tgt, err := c.ev.listTree(ctx, snapTree)
+	cur, tgt, err := c.listings(ctx, snapTree)
 	if err != nil {
 		return computedPlan{}, err
 	}
