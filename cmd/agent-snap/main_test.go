@@ -3,11 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -305,4 +309,116 @@ func TestCLIRestorePlan(t *testing.T) {
 	if err := run(context.Background(), []string{"restore-plan", missing, "--cwd", dir}, &none); err == nil || err.Error() != "snapshot not found: "+missing || none.Len() != 0 {
 		t.Fatalf("expected not found naming the id, got: %v", err)
 	}
+}
+
+func TestCLIRetentionReportPrintsOnePage(t *testing.T) {
+	dir := cliRepo(t)
+	linked := filepath.Join(t.TempDir(), "linked")
+	removed := filepath.Join(t.TempDir(), "removed")
+	gitRun(t, dir, "worktree", "add", "-b", "linked", linked)
+	gitRun(t, dir, "worktree", "add", "-b", "removed", removed)
+	for _, cwd := range []string{dir, linked, removed} {
+		var out bytes.Buffer
+		if err := run(context.Background(), []string{"create", "--cwd", cwd}, &out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removedGitDir := gitRun(t, removed, "rev-parse", "--absolute-git-dir")
+	sum := sha256.Sum256([]byte(removedGitDir))
+	removedNamespace := hex.EncodeToString(sum[:])[:16]
+	gitRun(t, dir, "worktree", "remove", "--force", removed)
+
+	head := gitRun(t, dir, "rev-parse", "HEAD")
+	const planted = 100
+	var updates strings.Builder
+	for i := 1; i <= planted; i++ {
+		ns := fmt.Sprintf("%016x", i)
+		fmt.Fprintf(&updates, "create refs/agent-snapshots/%s/latest %s\n", ns, head)
+		fmt.Fprintf(&updates, "create refs/agent-snapshots/%s/items/20260301T090000.000000000Z-0a1b2c3d4e5f %s\n", ns, head)
+	}
+	update := exec.Command("git", "update-ref", "--stdin")
+	update.Dir = dir
+	update.Stdin = strings.NewReader(updates.String())
+	if out, err := update.CombinedOutput(); err != nil {
+		t.Fatalf("plant namespaces: %v\n%s", err, out)
+	}
+
+	type namespace struct {
+		Namespace, Worktree, Latest string
+		Current                     bool
+		Refs, Snapshots, Broken     int
+	}
+	type page struct {
+		Offset     int  `json:"offset"`
+		NextOffset *int `json:"next_offset"`
+		Totals     struct{ Namespaces, Refs, Other int }
+		Namespaces []namespace
+	}
+	report := func(args ...string) page {
+		t.Helper()
+		var out bytes.Buffer
+		if err := run(context.Background(), append([]string{"retention-report", "--cwd", dir}, args...), &out); err != nil {
+			t.Fatal(err)
+		}
+		var p page
+		if err := json.Unmarshal(out.Bytes(), &p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	first := report()
+	if first.Offset != 0 || first.NextOffset == nil || *first.NextOffset != 100 || first.Totals.Namespaces != planted+3 || first.Totals.Other != 0 || len(first.Namespaces) != 100 {
+		t.Fatalf("unexpected first page: %+v", first)
+	}
+	second := report("--offset", "100")
+	if second.Offset != 100 || second.NextOffset != nil || second.Totals != first.Totals || len(second.Namespaces) != 3 {
+		t.Fatalf("unexpected second page: %+v", second)
+	}
+	if past := report("--offset", "2147483647"); len(past.Namespaces) != 0 || past.NextOffset != nil {
+		t.Fatalf("a page past the end should be empty, got: %+v", past)
+	}
+
+	resolve := func(path string) string {
+		t.Helper()
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resolved
+	}
+	mapped := map[string]string{}
+	var current, previous string
+	for _, ns := range append(first.Namespaces, second.Namespaces...) {
+		if ns.Namespace <= previous {
+			t.Fatalf("namespaces are not in increasing order at %s", ns.Namespace)
+		}
+		previous = ns.Namespace
+		if ns.Current {
+			current = ns.Namespace
+		}
+		if ns.Worktree != "" {
+			mapped[ns.Namespace] = ns.Worktree
+		}
+		if ns.Namespace == removedNamespace && (ns.Worktree != "" || ns.Snapshots != 1 || ns.Latest != "commit") {
+			t.Fatalf("a removed worktree's namespace should stay with no worktree: %+v", ns)
+		}
+		if strings.HasPrefix(ns.Namespace, "0000000000") && (ns.Refs != 2 || ns.Snapshots != 1 || ns.Broken != 0 || ns.Latest != "commit" || ns.Worktree != "") {
+			t.Fatalf("unexpected planted namespace: %+v", ns)
+		}
+	}
+	wantMain, wantLinked := resolve(dir), resolve(linked)
+	t.Run("maps each worktree", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("the worktree mapping is not proven on Windows: Git and Go spell the Git directory differently there")
+		}
+		if len(mapped) != 2 || mapped[current] != wantMain {
+			t.Fatalf("expected the current namespace %q to map to %s with one linked worktree, got: %v", current, wantMain, mapped)
+		}
+		for _, path := range mapped {
+			if path != wantMain && path != wantLinked {
+				t.Errorf("unexpected worktree %s", path)
+			}
+		}
+	})
 }

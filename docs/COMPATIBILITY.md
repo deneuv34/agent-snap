@@ -27,6 +27,7 @@ Executable name: `agent-snap`.
 | `get <id> [--cwd <dir>]` | Print the snapshot detail object. A missing snapshot fails with `snapshot not found: <id>`. |
 | `diff <from> <to> [--cwd <dir>] [--offset <n>] [--max-patch-bytes <n>]` | Print one page of the diff result object. `--offset` is 0 through 2147483647 and `--max-patch-bytes` is 1024 through 1048576. |
 | `restore-plan <id> [--cwd <dir>] [--path <path>]... [--offset <n>] [--current-tree <oid>]` | Print one page of the restore plan object. `--path` may repeat, and with none the plan covers the whole tree. `--offset` is 0 through 2147483647 and needs `--current-tree` when above 0. `--current-tree` is a lowercase object ID. It exits `0` when it prints a plan, including one that is not applicable. A missing snapshot fails with `snapshot not found: <id>`, and a `--current-tree` the working tree no longer captures to fails with `working tree changed since the plan`. Both exit `1`. It writes nothing. |
+| `retention-report [--cwd <dir>] [--offset <n>]` | Print one page of the retention report object, at most 100 namespaces. `--offset` is 0 through 2147483647. It exits `0` when it prints a report and `1` on any error. It writes nothing. |
 | `ping` | Print `{"status":"ok","version":"<version>"}`. |
 | `version` | Print the version string and a newline. |
 | `serve` | JSONL server on stdin/stdout. Takes no arguments. |
@@ -189,7 +190,9 @@ of `cwd`. It reads no commit message and writes nothing. No JSONL method
 deletes a ref.
 
 Mixed versions: a binary without `snapshot.retention_report` answers `-32601`.
-`SnapClient` calls it. The CLI and the host tools do not call it yet.
+`SnapClient` calls it. The CLI command `retention-report` reads the same report
+from the repository and does not need the method. The host tools do not call it
+yet.
 
 ### Snapshot origin
 

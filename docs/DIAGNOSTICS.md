@@ -71,6 +71,7 @@ the stderr was longer, it starts with
 | `agent_snap_restore_plan` fails with `-32602` and `missing required param: current_tree` | The call set `offset` above 0 without `current_tree` | Pass the `current_tree` that the first page named, or start again from offset 0. |
 | `agent-snap: working tree changed since the plan` from `restore-plan` | `--current-tree` no longer matches what the working tree captures to | Run `restore-plan` again without `--current-tree` and use the new `current_tree` for later pages. The command only plans and changes nothing. |
 | `agent-snap: invalid --path: …` or `--offset above 0 requires --current-tree` from `restore-plan` | The flags break the FR-15 scope or paging rules | Fix the flags. The command rejects them before it resolves the repository. |
+| `agent-snap: unknown flag …` or `invalid value for --offset` from `retention-report` | The flags break the FR-17 paging rules | Fix the flags. The command takes only `--cwd` and `--offset`, and it rejects them before it resolves the repository. It only reads and changes nothing. |
 
 A failed create must not leave an unobserved checkpoint. If the client
 timed out or aborted, assume teardown started and do not trust a late
