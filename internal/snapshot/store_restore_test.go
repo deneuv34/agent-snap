@@ -51,7 +51,10 @@ func worktreeFiles(t *testing.T, dir string) map[string]string {
 			return err
 		}
 		if rel == ".git" {
-			return filepath.SkipDir
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		info, err := d.Info()
 		if err != nil {
@@ -1097,7 +1100,7 @@ func TestPlanRestoreInALinkedWorktreeReadsThatWorktreesState(t *testing.T) {
 				t.Fatalf("linked plan %+v", got)
 			}
 
-			mergeHead := git(t, linked, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD")
+			mergeHead := gitPath(t, linked, "MERGE_HEAD")
 			if err := os.WriteFile(mergeHead, []byte(git(t, dir, "rev-parse", "HEAD")+"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
