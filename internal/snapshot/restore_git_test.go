@@ -26,8 +26,6 @@ const (
 	coreGroupEnv    = "AGENT_SNAP_TEST_CORE_GROUP"
 )
 
-// childModes maps a marker argument to code that the test binary runs as a
-// child process instead of the tests. A test file registers its own in init.
 var childModes = map[string]func(args []string) error{
 	printSessionArg: func([]string) error { return printSession() },
 	restoreCoreArg:  func(args []string) error { return runRestoreCore(args[0], args[1], args[2]) },

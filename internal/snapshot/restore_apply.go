@@ -17,11 +17,7 @@ import (
 	"syscall"
 )
 
-// Tests replace these variables. No environment variable reaches them.
 var (
-	// afterRestoreStep runs after each step with its number, and at 8.plan,
-	// 10.indextime, and 10.signals inside steps 8 and 10. Point 10 comes after
-	// the write's Git exited, and point 11 after the cleanup.
 	afterRestoreStep = func(string) {}
 
 	recordedStat = parseRecordedStat
@@ -133,8 +129,6 @@ func (r *restoreRun) step(point string, run func() error) error {
 	return r.refusal(nil)
 }
 
-// A cancelled Git command fails with its own error, so a cancel is read as the
-// cause of the failure.
 func (r *restoreRun) refusal(err error) error {
 	if ctxErr := r.ctx.Err(); ctxErr != nil {
 		return cancelledError{ctxErr}
@@ -192,8 +186,6 @@ func (r *restoreRun) matchBackup() error {
 	return nil
 }
 
-// Both snapshots are looked up again under the lock. A drop that ran between
-// step 2 and here would have deleted the backup.
 func (r *restoreRun) takeLock() error {
 	lock, err := r.s.lockRestore()
 	if err != nil {
@@ -260,8 +252,6 @@ func (r *restoreRun) recompute() error {
 	return r.checkRecordedStat()
 }
 
-// The step-5 capture recorded the stat that Git trusts when it checks a path
-// before the write, so each planned path is judged on it and not on the disk.
 func (r *restoreRun) checkRecordedStat() error {
 	out, err := r.git.listRecordedStat(r.ctx)
 	if err != nil {
@@ -307,8 +297,6 @@ func (r *restoreRun) writeResultTree() error {
 	return nil
 }
 
-// Everything that can fail or wait runs before the signal catch, so a signal
-// still cancels it.
 func (r *restoreRun) startWrite() (restoreNext, error) {
 	config, err := r.git.readConfig(r.ctx)
 	if err = r.refusal(err); err != nil {
@@ -358,7 +346,6 @@ func (r *restoreRun) setIndexTime() error {
 	return nil
 }
 
-// No error return, so no code after the process start can answer with an error.
 func (w *restoreStarted) conclude(answer func(RestoreResult)) {
 	r := w.run
 	defer r.catch.stop()
@@ -483,8 +470,6 @@ func (r *restoreRun) abandon() {
 	r.cleanup()
 }
 
-// A cleanup failure goes to the core's standard error, with no file content,
-// and never changes the answer.
 func (r *restoreRun) cleanup() {
 	if r.dir != "" {
 		logRestoreFailure("remove the scratch directory", removeScratch(r.dir))
@@ -550,7 +535,6 @@ type statRecord struct {
 	device       uint32
 }
 
-// One record is the path, a NUL, and five fixed lines.
 var recordedStatLines = regexp.MustCompile(`^  ctime: ([0-9]+):[0-9]+\n  mtime: ([0-9]+):[0-9]+\n  dev: ([0-9]+)\tino: [0-9]+\n  uid: [0-9]+\tgid: [0-9]+\n  size: [0-9]+\tflags: [0-9a-f]+\n`)
 
 func parseRecordedStat(out string) (map[string]statRecord, error) {

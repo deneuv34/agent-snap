@@ -34,11 +34,8 @@ var (
 
 	flockFile        = func(f *os.File, how int) error { return syscall.Flock(int(f.Fd()), how) }
 	truncateLockFile = func(f *os.File) error { return f.Truncate(0) }
-	// lockFileTime maps the lock file's change time to T. Only the checks that
-	// read T later go through it, so a test can pin T without failing the
-	// step-4 check of the real change time.
-	lockFileTime = func(changed time.Time) time.Time { return changed }
-	lockFileStat = func(f *os.File) (time.Time, error) {
+	lockFileTime     = func(changed time.Time) time.Time { return changed }
+	lockFileStat     = func(f *os.File) (time.Time, error) {
 		info, err := f.Stat()
 		if err != nil {
 			return time.Time{}, err

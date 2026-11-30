@@ -15,7 +15,6 @@ import (
 	"unsafe"
 )
 
-// Streams selects which of a child's standard streams are the terminal.
 type Streams uint8
 
 const (
@@ -39,7 +38,6 @@ type Terminal struct {
 	changed chan struct{}
 }
 
-// Open creates a pseudo-terminal and starts reading what is written to it.
 func Open() (*Terminal, error) {
 	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
 	if err != nil {
@@ -96,13 +94,10 @@ func (t *Terminal) Start(cmd *exec.Cmd, on Streams) error {
 	return sub.Close()
 }
 
-// Write types bytes at the terminal, as a person would.
 func (t *Terminal) Write(p []byte) (int, error) {
 	return t.master.Write(p)
 }
 
-// Interrupt types ^C. The terminal turns it into SIGINT for the foreground
-// process group.
 func (t *Terminal) Interrupt() error {
 	_, err := t.master.Write([]byte{interrupt})
 	return err
@@ -126,7 +121,6 @@ func (t *Terminal) Output() string {
 	return t.output.String()
 }
 
-// WaitOutput blocks until Output contains want or the timeout passes.
 func (t *Terminal) WaitOutput(want string, timeout time.Duration) error {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()

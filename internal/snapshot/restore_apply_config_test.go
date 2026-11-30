@@ -88,8 +88,7 @@ func cfgRefusalLeavesNothing(t *testing.T, store *Store, dir string, req Restore
 
 func TestRestoreRefusesAConfigurationChange(t *testing.T) {
 	cases := []struct {
-		name string
-		// prepare runs before the plan and returns the change that seam 9 makes.
+		name    string
 		prepare func(t *testing.T, dir string) (change func())
 	}{
 		{"core.worktree", func(t *testing.T, dir string) func() {
@@ -373,9 +372,7 @@ func cfgScratchIndexRun(t *testing.T, dir string, pins []string, args ...string)
 }
 
 type cfgProgramKind struct {
-	name string
-	// late installs it after the step-10 configuration read, which the
-	// fingerprint cannot see.
+	name    string
 	late    bool
 	install func(t *testing.T, dir, log string)
 }
@@ -401,8 +398,6 @@ func cfgInstallFsmonitor(t *testing.T, dir, log string) {
 	git(t, dir, "config", "core.fsmonitorHookVersion", "2")
 }
 
-// Shows that plain Git starts the program in a scratch repository, so an empty
-// log after a restore means something.
 func cfgRequireProgramRuns(t *testing.T, install func(t *testing.T, dir, log string), pins ...string) {
 	t.Helper()
 	dir := testRepo(t)

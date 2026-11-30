@@ -152,10 +152,6 @@ func sgLockLine(store *Store) (string, int) {
 	return m[1], n
 }
 
-// x.slow goes through a required filter that installs its own handlers for the
-// stop signals and records each one. The smudge waits for the release file, the
-// clean waits for clean-release once clean-block exists, and a smudge with a
-// background file leaves a sleeping process that holds every inherited descriptor.
 type sgFixture struct {
 	dir   string
 	store *Store

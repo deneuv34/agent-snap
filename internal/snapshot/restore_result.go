@@ -6,7 +6,6 @@ import (
 	"runtime"
 )
 
-// A refusal before the write is an error, never an outcome.
 type RestoreOutcome string
 
 const (
@@ -16,8 +15,6 @@ const (
 	OutcomeUnknown        RestoreOutcome = "unknown"
 )
 
-// RestoreStage names what a restore runs when it discards a stop signal, paired
-// with the process group that the lock file names.
 type RestoreStage string
 
 const (
@@ -25,8 +22,6 @@ const (
 	StageCheck RestoreStage = "check"
 )
 
-// RestoreRequest refuses an unset Scope, so omitted input never restores the
-// whole tree.
 type RestoreRequest struct {
 	Snapshot    string
 	Backup      string
@@ -73,12 +68,10 @@ var (
 	ErrOneFileSystem      = errors.New("restore needs the git directory and the restored files on one file system")
 	ErrRestoreUnsupported = errors.New(unsupportedRestoreText(runtime.GOOS))
 
-	// Both answer -32002, as ErrStale does, and say which check refused.
 	ErrPlannedFileChanged error = staleError("a planned file changed during the restore")
 	ErrConfigChanged      error = staleError("repository configuration changed during the restore")
 )
 
-// FR-16 fixes the Windows text, which a client acts on.
 func unsupportedRestoreText(goos string) string {
 	if goos == "windows" {
 		return "restore is not supported on Windows yet"
@@ -92,8 +85,6 @@ func (e staleError) Error() string { return string(e) }
 
 func (staleError) Is(target error) bool { return target == ErrStale }
 
-// cancelledError keeps the cause reachable for errors.Is while its text stays
-// the fixed message that the caller acts on.
 type cancelledError struct{ cause error }
 
 func (cancelledError) Error() string { return "restore cancelled before the write" }

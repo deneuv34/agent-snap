@@ -500,7 +500,6 @@ func TestCreateDoesNotRetryOtherAddFailures(t *testing.T) {
 
 // commonGitDir and gitPath make the path absolute themselves, because
 // rev-parse --path-format=absolute arrived in Git 2.31 and the floor is 2.30.
-// A symbolic link in the directory part is resolved, as Git resolves it.
 func commonGitDir(t *testing.T, dir string) string {
 	t.Helper()
 	return absoluteGitPath(t, dir, git(t, dir, "rev-parse", "--git-common-dir"))

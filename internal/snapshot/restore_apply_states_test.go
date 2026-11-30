@@ -19,8 +19,6 @@ import (
 	"time"
 )
 
-// Excludes the Git directory of a main worktree. A linked worktree's .git file
-// is included.
 func rsTree(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	files := map[string]string{}
@@ -71,7 +69,6 @@ func rsWithoutTimes(files map[string]string) map[string]string {
 	return out
 }
 
-// Excludes the restore lock and object modification times.
 func rsGitFiles(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	root := commonGitDir(t, dir)
@@ -110,7 +107,6 @@ func rsGitFiles(t *testing.T, dir string) map[string]string {
 	return files
 }
 
-// A restore may change these only inside its plan.
 type rsPrint struct {
 	tree           map[string]string
 	gitFiles       map[string]string
@@ -228,8 +224,6 @@ func rsDiff(before, after rsPrint, planned map[string]bool) []string {
 	return diffs
 }
 
-// Includes the directories above each planned path, which Git creates or
-// removes with it.
 func rsPlannedPaths(t *testing.T, store *Store, snapID string, scope Scope) map[string]bool {
 	t.Helper()
 	plan, err := store.PlanRestore(context.Background(), snapID, PlanQuery{Scope: scope})
@@ -323,9 +317,6 @@ type rsRepo struct {
 	clean        map[string]string
 }
 
-// A chmod or a rename changes a file's change time and not its modification
-// time, and a restore refuses such a planned file when it starts in that same
-// second (FR-16 step 8). The fixture must not depend on that second.
 func rsWaitPast(t *testing.T, at time.Time) {
 	t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Unix() <= at.Unix(); time.Sleep(10 * time.Millisecond) {
@@ -419,8 +410,7 @@ func rsAssertDirtyPlan(t *testing.T, store *Store, snapID string) {
 }
 
 type rsStateCase struct {
-	name string
-	// scope and prepare run after the plan.
+	name    string
 	scope   func(t *testing.T) Scope
 	prepare func(t *testing.T, r rsRepo, req RestoreRequest)
 	wantErr error

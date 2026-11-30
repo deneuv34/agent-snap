@@ -75,8 +75,6 @@ func stWaitUntil(t *testing.T, when time.Time) {
 	}
 }
 
-// Waits until the newest change lies in an earlier second than any later lock,
-// so no planned path is racy or has a change time in T's second.
 func stAge(t *testing.T, dir string) {
 	t.Helper()
 	stWaitUntil(t, time.Unix(stNewestChange(t, dir).Unix()+1, 0).Add(50*time.Millisecond))
@@ -120,7 +118,6 @@ func stEditKeepingTimes(t *testing.T, path, content string) {
 	stSetTimes(t, path, info.ModTime())
 }
 
-// Creating the marker changes nothing that the configuration fingerprint reads.
 type stFilter struct{ marker, log string }
 
 func stInstallFilter(t *testing.T, dir string) stFilter {
