@@ -338,11 +338,13 @@ func TestStartFailureLeavesTheTerminalClosable(t *testing.T) {
 
 func TestCloseReleasesDescriptorsAndReader(t *testing.T) {
 	open := func() int {
-		entries, err := os.ReadDir("/dev/fd")
-		if err != nil {
-			t.Fatal(err)
+		count := 0
+		for fd := 0; fd < 256; fd++ {
+			if _, _, errno := syscall.RawSyscall(syscall.SYS_FCNTL, uintptr(fd), syscall.F_GETFD, 0); errno == 0 {
+				count++
+			}
 		}
-		return len(entries)
+		return count
 	}
 	warm, err := Open()
 	if err != nil {
