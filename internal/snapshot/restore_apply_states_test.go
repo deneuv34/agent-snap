@@ -704,6 +704,17 @@ func TestRestoreLocksOfTwoWorktreesDoNotBlockEachOther(t *testing.T) {
 			t.Fatalf("both worktrees lock %s", r.store.restoreLockPath())
 		}
 	})
+	t.Run("each lock file is the path that Git names", func(t *testing.T) {
+		r, _, _ := setup(t)
+		for _, w := range []struct {
+			dir   string
+			store *Store
+		}{{r.dir, r.store}, {r.linked, r.linkedStore}} {
+			if got, want := w.store.restoreLockPath(), gitPath(t, w.dir, restoreLockName); got != want {
+				t.Errorf("the core locks %s, git rev-parse --git-path names %s", got, want)
+			}
+		}
+	})
 	t.Run("a held lock of the main worktree", func(t *testing.T) {
 		r, mainReq, linkedReq := setup(t)
 		holder := holdLockInAnotherProcess(t, r.dir)
