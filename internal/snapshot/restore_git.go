@@ -203,7 +203,7 @@ func (w *restoreWrite) wait() writeEnd {
 	}
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) {
-		return writeEnd{status: writeUnobserved}
+		return writeEnd{status: writeUnobserved, errorText: "git exit status unreadable: " + err.Error()}
 	}
 	return writeEnd{status: writeFailed, errorText: writeErrorText(statusLine(exit), w.stderrPath)}
 }
