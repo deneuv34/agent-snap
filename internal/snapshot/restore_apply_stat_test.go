@@ -75,7 +75,7 @@ func stWaitUntil(t *testing.T, when time.Time) {
 	}
 }
 
-func stAge(t *testing.T, dir string) {
+func stWaitUntilNoPathIsRacy(t *testing.T, dir string) {
 	t.Helper()
 	stWaitUntil(t, time.Unix(stNewestChange(t, dir).Unix()+1, 0).Add(50*time.Millisecond))
 }
@@ -246,7 +246,7 @@ func TestRestoreKeepsAnEditUnderWeakStatConfig(t *testing.T) {
 			if c.key != "" {
 				git(t, dir, "config", c.key, c.value)
 			}
-			stAge(t, dir)
+			stWaitUntilNoPathIsRacy(t, dir)
 			req := requestFor(t, store, before.ID, WholeTree())
 			var held map[string]string
 			atSeam(t, "9", func() {
@@ -316,7 +316,7 @@ func TestRestoreSetsTheIndexTimeToTheLockTime(t *testing.T) {
 
 func TestRestoreIgnoresASetBackBeforeT(t *testing.T) {
 	dir, store, before := stRepo(t, 50)
-	stAge(t, dir)
+	stWaitUntilNoPathIsRacy(t, dir)
 	req := requestFor(t, store, before.ID, WholeTree())
 	filter := stInstallFilter(t, dir)
 	started := changeTimeFloor()
@@ -429,7 +429,7 @@ func TestRestoreRunsNoCleanFilterOnUnchangedPaths(t *testing.T) {
 	const files = 200
 	run := func(t *testing.T, atIndexTime func(index string)) ([]string, RestoreResult) {
 		dir, store, before := stRepo(t, files)
-		stAge(t, dir)
+		stWaitUntilNoPathIsRacy(t, dir)
 		req := requestFor(t, store, before.ID, WholeTree())
 		filter := stInstallFilter(t, dir)
 		root := scratchRoot(t)
@@ -637,7 +637,7 @@ func TestRestoreRefusesTheRulegapSequence(t *testing.T) {
 	t.Run("control: time 0 set more than a second before the restore", func(t *testing.T) {
 		dir, store, before := stDirtyRepo(t)
 		stSetTimes(t, filepath.Join(dir, stPlanned), time.Unix(0, 0))
-		stAge(t, dir)
+		stWaitUntilNoPathIsRacy(t, dir)
 		req := requestFor(t, store, before.ID, WholeTree())
 
 		if result := mustRestore(t, store, req); result.Outcome != OutcomeApplied {
@@ -649,7 +649,7 @@ func TestRestoreRefusesTheRulegapSequence(t *testing.T) {
 		dir, store, before := stDirtyRepo(t)
 		path := filepath.Join(dir, stPlanned)
 		stSetTimes(t, path, time.Unix(0, 0))
-		stAge(t, dir)
+		stWaitUntilNoPathIsRacy(t, dir)
 		req := requestFor(t, store, before.ID, WholeTree())
 		atSeam(t, "9", func() {
 			stEditKeepingTimes(t, path, stEdit)

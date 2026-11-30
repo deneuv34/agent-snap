@@ -107,7 +107,7 @@ func rsGitFiles(t *testing.T, dir string) map[string]string {
 	return files
 }
 
-type rsPrint struct {
+type rsPlanBoundState struct {
 	tree           map[string]string
 	gitFiles       map[string]string
 	head, refs     string
@@ -115,9 +115,9 @@ type rsPrint struct {
 	otherWorktrees map[string]map[string]string
 }
 
-func rsFingerprint(t *testing.T, dir string) rsPrint {
+func rsFingerprint(t *testing.T, dir string) rsPlanBoundState {
 	t.Helper()
-	p := rsPrint{
+	p := rsPlanBoundState{
 		tree:           rsTree(t, dir),
 		gitFiles:       rsGitFiles(t, dir),
 		head:           git(t, dir, "rev-parse", "HEAD") + " " + git(t, dir, "rev-parse", "--symbolic-full-name", "HEAD"),
@@ -191,7 +191,7 @@ func rsChanges(before, after map[string]string) map[string]string {
 	return changes
 }
 
-func rsDiff(before, after rsPrint, planned map[string]bool) []string {
+func rsDiff(before, after rsPlanBoundState, planned map[string]bool) []string {
 	var diffs []string
 	for path, kind := range rsChanges(before.tree, after.tree) {
 		if !planned[path] {
@@ -224,7 +224,7 @@ func rsDiff(before, after rsPrint, planned map[string]bool) []string {
 	return diffs
 }
 
-func rsPlannedPaths(t *testing.T, store *Store, snapID string, scope Scope) map[string]bool {
+func rsPlannedPathsWithParentDirs(t *testing.T, store *Store, snapID string, scope Scope) map[string]bool {
 	t.Helper()
 	plan, err := store.PlanRestore(context.Background(), snapID, PlanQuery{Scope: scope})
 	if err != nil {
@@ -317,7 +317,7 @@ type rsRepo struct {
 	clean        map[string]string
 }
 
-func rsWaitPast(t *testing.T, at time.Time) {
+func rsWaitPastChangeSecond(t *testing.T, at time.Time) {
 	t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Unix() <= at.Unix(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
@@ -375,7 +375,7 @@ func rsDirtyRepo(t *testing.T, format string) rsRepo {
 	writeFile(t, dir, "dir/sub/ignored.log", "ignored\n")
 	git(t, dir, "update-index", "--assume-unchanged", "assume.txt")
 	git(t, dir, "update-index", "--skip-worktree", "docs/skip.txt")
-	rsWaitPast(t, metadataOnly)
+	rsWaitPastChangeSecond(t, metadataOnly)
 	return r
 }
 
@@ -410,12 +410,12 @@ func rsAssertDirtyPlan(t *testing.T, store *Store, snapID string) {
 }
 
 type rsStateCase struct {
-	name    string
-	scope   func(t *testing.T) Scope
-	prepare func(t *testing.T, r rsRepo, req RestoreRequest)
-	wantErr error
-	outcome RestoreOutcome
-	planned bool
+	name           string
+	scope          func(t *testing.T) Scope
+	setUpAfterPlan func(t *testing.T, r rsRepo, req RestoreRequest)
+	wantErr        error
+	outcome        RestoreOutcome
+	planned        bool
 }
 
 func rsWholeScope(*testing.T) Scope { return WholeTree() }
@@ -425,22 +425,22 @@ func rsStateCases() []rsStateCase {
 		{name: "a whole-tree restore", scope: rsWholeScope, outcome: OutcomeApplied, planned: true},
 		{name: "a path-scoped restore", scope: func(t *testing.T) Scope { return scopeOf(t, "dir") }, outcome: OutcomeApplied, planned: true},
 		{name: "an already-applied restore", scope: rsWholeScope, outcome: OutcomeAlreadyApplied,
-			prepare: func(t *testing.T, r rsRepo, req RestoreRequest) { mustRestore(t, r.store, req) }},
+			setUpAfterPlan: func(t *testing.T, r rsRepo, req RestoreRequest) { mustRestore(t, r.store, req) }},
 		{name: "a stale refusal", scope: rsWholeScope, wantErr: ErrStale,
-			prepare: func(t *testing.T, r rsRepo, _ RestoreRequest) {
+			setUpAfterPlan: func(t *testing.T, r rsRepo, _ RestoreRequest) {
 				writeFile(t, r.dir, "tracked.txt", "an edit after the plan\n")
 			}},
 		{name: "a blocked refusal over an ignored file", scope: rsWholeScope, wantErr: ErrNotApplicable,
-			prepare: func(t *testing.T, r rsRepo, _ RestoreRequest) {
+			setUpAfterPlan: func(t *testing.T, r rsRepo, _ RestoreRequest) {
 				writeFile(t, r.dir, ".git/info/exclude", "notes.txt\n")
 				writeFile(t, r.dir, "notes.txt", "ignored and precious\n")
 			}},
 		{name: "a blocked refusal over a skip-worktree path", scope: rsWholeScope, wantErr: ErrNotApplicable,
-			prepare: func(t *testing.T, r rsRepo, _ RestoreRequest) {
+			setUpAfterPlan: func(t *testing.T, r rsRepo, _ RestoreRequest) {
 				git(t, r.dir, "update-index", "--skip-worktree", "tracked.txt")
 			}},
 		{name: "a blocked refusal over an assume-unchanged path", scope: rsWholeScope, wantErr: ErrNotApplicable,
-			prepare: func(t *testing.T, r rsRepo, _ RestoreRequest) {
+			setUpAfterPlan: func(t *testing.T, r rsRepo, _ RestoreRequest) {
 				git(t, r.dir, "update-index", "--assume-unchanged", "dir/change.txt")
 			}},
 	}
@@ -455,9 +455,9 @@ func TestRestoreLeavesEverythingOutsideThePlanByteIdentical(t *testing.T) {
 					rsAssertDirtyPlan(t, r.store, r.before.ID)
 					scope := c.scope(t)
 					req := requestFor(t, r.store, r.before.ID, scope)
-					planned := rsPlannedPaths(t, r.store, r.before.ID, scope)
-					if c.prepare != nil {
-						c.prepare(t, r, req)
+					planned := rsPlannedPathsWithParentDirs(t, r.store, r.before.ID, scope)
+					if c.setUpAfterPlan != nil {
+						c.setUpAfterPlan(t, r, req)
 					}
 					if !c.planned {
 						planned = nil
@@ -654,7 +654,7 @@ func TestRestoreInOneWorktreeLeavesEveryOtherWorktreeByteIdentical(t *testing.T)
 						store, dir, snap = r.linkedStore, r.linked, r.linkedBefore.ID
 					}
 					req := requestFor(t, store, snap, WholeTree())
-					planned := rsPlannedPaths(t, store, snap, WholeTree())
+					planned := rsPlannedPathsWithParentDirs(t, store, snap, WholeTree())
 					marker := rsInstallHooks(t, r.dir)
 					before := rsFingerprint(t, dir)
 					if len(before.otherWorktrees) != 2 {
@@ -830,7 +830,7 @@ func TestRestoreCaseOnlyRenameIsADeletionAndACreation(t *testing.T) {
 				writeFile(t, dir, c.snapshot, "snapshot\n")
 				snap := create(t, store, "snapshot")
 				renameCase(t, dir, c.snapshot, c.onDisk)
-				rsWaitPast(t, time.Now())
+				rsWaitPastChangeSecond(t, time.Now())
 				plan, err := store.PlanRestore(context.Background(), snap.ID, PlanQuery{Scope: WholeTree()})
 				if err != nil {
 					t.Fatal(err)
@@ -845,7 +845,7 @@ func TestRestoreCaseOnlyRenameIsADeletionAndACreation(t *testing.T) {
 					t.Fatalf("a case-only rename plans %v, want one delete and one create", entryPaths(plan.Entries))
 				}
 				req := requestFor(t, store, snap.ID, WholeTree())
-				planned := rsPlannedPaths(t, store, snap.ID, WholeTree())
+				planned := rsPlannedPathsWithParentDirs(t, store, snap.ID, WholeTree())
 				root := scratchRoot(t)
 				before := rsFingerprint(t, dir)
 
@@ -922,8 +922,8 @@ func TestRestoreRefusesADirectoryThatBecameALinkToAnOutsideDirectory(t *testing.
 			if !errors.Is(err, ErrStale) {
 				t.Fatalf("restore: %v, want %v", err, ErrStale)
 			}
-			rsAssertNoDiffs(t, "the refusal", rsDiff(rsPrint{tree: wasDir}, rsPrint{tree: rsTree(t, dir)}, nil))
-			rsAssertNoDiffs(t, "the refusal", rsDiff(rsPrint{tree: wasOutside}, rsPrint{tree: rsTree(t, outside)}, nil))
+			rsAssertNoDiffs(t, "the refusal", rsDiff(rsPlanBoundState{tree: wasDir}, rsPlanBoundState{tree: rsTree(t, dir)}, nil))
+			rsAssertNoDiffs(t, "the refusal", rsDiff(rsPlanBoundState{tree: wasOutside}, rsPlanBoundState{tree: rsTree(t, outside)}, nil))
 			assertEmpty(t, root, "the refusal")
 			assertLockFree(t, store)
 		})
@@ -944,7 +944,7 @@ func TestRestoreRefusesADirectoryThatBecameALinkToAnOutsideDirectory(t *testing.
 			if result.Outcome != OutcomeStopped || result.Error == "" {
 				t.Fatalf("outcome %s, error %q; want stopped with Git's refusal", result.Outcome, result.Error)
 			}
-			rsAssertNoDiffs(t, "the stopped restore", rsDiff(rsPrint{tree: wasOutside}, rsPrint{tree: rsTree(t, outside)}, nil))
+			rsAssertNoDiffs(t, "the stopped restore", rsDiff(rsPlanBoundState{tree: wasOutside}, rsPlanBoundState{tree: rsTree(t, outside)}, nil))
 			if target, err := os.Readlink(filepath.Join(dir, "dir")); err != nil || target != outside {
 				t.Fatalf("the link now reads %q, %v; want %q", target, err, outside)
 			}

@@ -55,8 +55,8 @@ func cfgRefusalLeavesNothing(t *testing.T, store *Store, dir string, req Restore
 
 func TestRestoreRefusesAConfigurationChange(t *testing.T) {
 	cases := []struct {
-		name    string
-		prepare func(t *testing.T, dir string) (change func())
+		name       string
+		beforePlan func(t *testing.T, dir string) (change func())
 	}{
 		{"core.worktree", func(t *testing.T, dir string) func() {
 			other := t.TempDir()
@@ -100,7 +100,7 @@ func TestRestoreRefusesAConfigurationChange(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, store, before := restoreRepoIn(t, "sha1")
-			change := tc.prepare(t, dir)
+			change := tc.beforePlan(t, dir)
 			dirtyTheTree(t, dir)
 			req := requestFor(t, store, before.ID, WholeTree())
 			atSeam(t, "9", change)
@@ -339,9 +339,9 @@ func cfgScratchIndexRun(t *testing.T, dir string, pins []string, args ...string)
 }
 
 type cfgProgramKind struct {
-	name    string
-	late    bool
-	install func(t *testing.T, dir, log string)
+	name            string
+	afterConfigRead bool
+	install         func(t *testing.T, dir, log string)
 }
 
 func cfgInstallHookFile(t *testing.T, dir, log string) {
@@ -365,7 +365,7 @@ func cfgInstallFsmonitor(t *testing.T, dir, log string) {
 	git(t, dir, "config", "core.fsmonitorHookVersion", "2")
 }
 
-func cfgRequireProgramRuns(t *testing.T, install func(t *testing.T, dir, log string), pins ...string) {
+func cfgRequirePlainGitRunsProgram(t *testing.T, install func(t *testing.T, dir, log string), pins ...string) {
 	t.Helper()
 	dir := testRepo(t)
 	writeFile(t, dir, "tracked.txt", "changed\n")
@@ -441,10 +441,10 @@ func TestRestoreHoldsItsPinsAfterTheConfigurationRead(t *testing.T) {
 
 	kinds := []cfgProgramKind{
 		{name: "a hook file in place from the start", install: cfgInstallHookFile},
-		{name: "a hook file added after the read", late: true, install: cfgInstallHookFile},
-		{name: "a config hook added after the read", late: true, install: cfgInstallConfigHook("late")},
+		{name: "a hook file added after the read", afterConfigRead: true, install: cfgInstallHookFile},
+		{name: "a config hook added after the read", afterConfigRead: true, install: cfgInstallConfigHook("late")},
 		{name: "a config hook named at step 5", install: cfgInstallConfigHook("early")},
-		{name: "an fsmonitor hook added after the read", late: true, install: cfgInstallFsmonitor},
+		{name: "an fsmonitor hook added after the read", afterConfigRead: true, install: cfgInstallFsmonitor},
 	}
 	for _, kind := range kinds {
 		t.Run(kind.name+" never runs", func(t *testing.T) {
@@ -452,15 +452,15 @@ func TestRestoreHoldsItsPinsAfterTheConfigurationRead(t *testing.T) {
 			if kind.name == "a config hook added after the read" {
 				pins = []string{"-c", "hook.post-index-change.enabled=false"}
 			}
-			cfgRequireProgramRuns(t, kind.install, pins...)
+			cfgRequirePlainGitRunsProgram(t, kind.install, pins...)
 			dir, store, before := restoreRepoIn(t, "sha1")
 			log := filepath.Join(t.TempDir(), "runs")
-			if !kind.late {
+			if !kind.afterConfigRead {
 				kind.install(t, dir, log)
 			}
 			dirtyTheTree(t, dir)
 			req := requestFor(t, store, before.ID, scopeOf(t, "dir"))
-			if kind.late {
+			if kind.afterConfigRead {
 				atSeam(t, "10.indextime", func() { kind.install(t, dir, log) })
 			}
 
