@@ -684,6 +684,7 @@ func TestRestoreSigtermToGitsGroupEndsInStopped(t *testing.T) {
 	if len(result.AtNeither) != 1 || result.AtNeither[0] != "x.slow" || len(result.AtTarget)+len(result.AtCurrent)+len(result.Unplanned) != 0 {
 		t.Fatalf("lists %v %v %v %v", result.AtTarget, result.AtCurrent, result.AtNeither, result.Unplanned)
 	}
+	sgPoll(t, "the filter's handler to record the SIGTERM", nil, func() bool { return f.signalsReceived() != "" })
 	if got := f.signalsReceived(); got != "TERM\n" {
 		t.Fatalf("the filter's handler saw %q, want the one SIGTERM of Git's group", got)
 	}
