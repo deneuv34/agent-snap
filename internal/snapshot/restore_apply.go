@@ -90,7 +90,12 @@ func (r *restoreRun) begin() (restoreNext, error) {
 		{"1", r.req.check},
 		{"2", r.resolve},
 		{"3", r.matchBackup},
-		{"4", r.takeLock},
+		{"4", func() error {
+			if err := r.takeLock(); err != nil {
+				return err
+			}
+			return r.lookUpUnderLock()
+		}},
 		{"5", r.captureWorktree},
 	} {
 		if err := r.step(s.point, s.run); err != nil {
@@ -192,6 +197,10 @@ func (r *restoreRun) takeLock() error {
 		return err
 	}
 	r.lock = lock
+	return nil
+}
+
+func (r *restoreRun) lookUpUnderLock() error {
 	return r.lookUp()
 }
 
