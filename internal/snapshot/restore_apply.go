@@ -122,14 +122,14 @@ func (r *restoreRun) begin() (restoreNext, error) {
 }
 
 func (r *restoreRun) step(point string, run func() error) error {
-	if err := r.refusal(run()); err != nil {
+	if err := r.cancelledOr(run()); err != nil {
 		return err
 	}
 	afterRestoreStep(point)
-	return r.refusal(nil)
+	return r.cancelledOr(nil)
 }
 
-func (r *restoreRun) refusal(err error) error {
+func (r *restoreRun) cancelledOr(err error) error {
 	if ctxErr := r.ctx.Err(); ctxErr != nil {
 		return cancelledError{ctxErr}
 	}
@@ -299,20 +299,20 @@ func (r *restoreRun) writeResultTree() error {
 
 func (r *restoreRun) startWrite() (restoreNext, error) {
 	config, err := r.git.readConfig(r.ctx)
-	if err = r.refusal(err); err != nil {
+	if err = r.cancelledOr(err); err != nil {
 		return nil, err
 	}
 	if config != r.fingerprint {
-		return nil, r.refusal(ErrConfigChanged)
+		return nil, r.cancelledOr(ErrConfigChanged)
 	}
-	if err := r.refusal(r.setIndexTime()); err != nil {
+	if err := r.cancelledOr(r.setIndexTime()); err != nil {
 		return nil, err
 	}
 	afterRestoreStep("10.indextime")
 
 	r.catch = catchStopSignals(r.discarded)
 	afterRestoreStep("10.signals")
-	if err := r.refusal(nil); err != nil {
+	if err := r.cancelledOr(nil); err != nil {
 		return nil, err
 	}
 
