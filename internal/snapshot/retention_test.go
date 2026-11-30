@@ -66,7 +66,7 @@ func skipWhereMappingIsUnproven(t *testing.T) {
 
 func commonDirOf(t *testing.T, dir string) string {
 	t.Helper()
-	return git(t, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	return commonGitDir(t, dir)
 }
 
 func commitOf(t *testing.T, dir, message string) string {

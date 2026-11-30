@@ -27,14 +27,15 @@ const (
 )
 
 var (
-	ErrRestoreBusy   = errors.New("another restore is running in this worktree")
 	errNoChangeTimes = errors.New("restore needs a file system that records change times")
 
 	lockLinePattern = regexp.MustCompile(`^(core|write|check) [1-9][0-9]*\n$`)
 	setBackTime     = time.Unix(1_000_000_000, 0)
 
-	flockFile    = func(f *os.File, how int) error { return syscall.Flock(int(f.Fd()), how) }
-	lockFileStat = func(f *os.File) (time.Time, error) {
+	flockFile        = func(f *os.File, how int) error { return syscall.Flock(int(f.Fd()), how) }
+	truncateLockFile = func(f *os.File) error { return f.Truncate(0) }
+	lockFileTime     = func(changed time.Time) time.Time { return changed }
+	lockFileStat     = func(f *os.File) (time.Time, error) {
 		info, err := f.Stat()
 		if err != nil {
 			return time.Time{}, err
@@ -94,8 +95,12 @@ func (l *restoreLock) start() error {
 	if err != nil {
 		return fmt.Errorf("read restore lock: %w", err)
 	}
-	l.lockTime = time.Unix(changed.Unix(), 0)
-	return checkChangeTimes(l.file, l.lockTime)
+	observed := time.Unix(changed.Unix(), 0)
+	if err := checkChangeTimes(l.file, observed); err != nil {
+		return err
+	}
+	l.lockTime = lockFileTime(observed)
+	return nil
 }
 
 // A file deleted or replaced between the open and the lock would let a
@@ -116,7 +121,21 @@ func lockedFileIsOnPath(f *os.File, path string) error {
 }
 
 func (l *restoreLock) release() error {
-	return errors.Join(l.file.Truncate(0), l.unlock())
+	return errors.Join(truncateLockFile(l.file), l.unlock())
+}
+
+// device is the low 32 bits of the lock file's device number, which is all
+// that Git records for a path.
+func (l *restoreLock) device() (uint32, error) {
+	info, err := l.file.Stat()
+	if err != nil {
+		return 0, fmt.Errorf("read restore lock: %w", err)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, errors.New("read restore lock: no stat data")
+	}
+	return uint32(st.Dev), nil
 }
 
 // A process that inherited the descriptor keeps a lock held past the close,
@@ -186,7 +205,7 @@ func setBackModTime(f *os.File) error {
 	return syscall.Futimes(int(f.Fd()), []syscall.Timeval{tv, tv})
 }
 
-func writeLockLine(f *os.File, role lockRole, id int) error {
+var writeLockLine = func(f *os.File, role lockRole, id int) error {
 	if err := f.Truncate(0); err != nil {
 		return fmt.Errorf("write restore lock line: %w", err)
 	}

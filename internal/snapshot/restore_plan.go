@@ -405,8 +405,12 @@ func (p *plan) page(snap PlanSnapshot, q PlanQuery, current, result string, bloc
 	if end := q.Offset + len(out.Entries); end < out.Totals.Entries {
 		out.NextOffset = end
 	}
-	out.Applicable = len(blockers) == 0 && len(p.unmatched) == 0 && out.Totals.Blocked == 0
+	out.Applicable = p.applicable(blockers)
 	return out
+}
+
+func (p *plan) applicable(blockers []RepoBlocker) bool {
+	return len(blockers) == 0 && len(p.unmatched) == 0 && !slices.ContainsFunc(p.changes, func(c change) bool { return c.blocker != "" })
 }
 
 func (t *PlanTotals) count(c *change) {

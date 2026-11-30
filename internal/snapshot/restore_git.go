@@ -203,7 +203,7 @@ func (w *restoreWrite) wait() writeEnd {
 	}
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) {
-		return writeEnd{status: writeUnobserved}
+		return writeEnd{status: writeUnobserved, errorText: "git exit status unreadable: " + err.Error()}
 	}
 	return writeEnd{status: writeFailed, errorText: writeErrorText(statusLine(exit), w.stderrPath)}
 }
@@ -252,22 +252,14 @@ func (r *restoreGit) captureAfterWrite(ctx context.Context, started func(pgid in
 	return tree, err
 }
 
-type restoreOutcome string
-
-const (
-	outcomeApplied restoreOutcome = "applied"
-	outcomeStopped restoreOutcome = "stopped"
-	outcomeUnknown restoreOutcome = "unknown"
-)
-
-func decideOutcome(status writeStatus, captureErr error, afterTree, resultTree string) restoreOutcome {
+func decideOutcome(status writeStatus, captureErr error, afterTree, resultTree string) RestoreOutcome {
 	switch atResult := afterTree == resultTree; {
 	case captureErr != nil:
-		return outcomeUnknown
+		return OutcomeUnknown
 	case status == writeExitedZero && atResult:
-		return outcomeApplied
+		return OutcomeApplied
 	case status == writeFailed && !atResult:
-		return outcomeStopped
+		return OutcomeStopped
 	}
-	return outcomeUnknown
+	return OutcomeUnknown
 }

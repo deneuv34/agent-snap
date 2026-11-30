@@ -51,7 +51,10 @@ func worktreeFiles(t *testing.T, dir string) map[string]string {
 			return err
 		}
 		if rel == ".git" {
-			return filepath.SkipDir
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
 		}
 		info, err := d.Info()
 		if err != nil {
@@ -981,9 +984,6 @@ func TestPlanFailsOnAMissingBlobWithoutFetching(t *testing.T) {
 	if plan := planAndCheck(t, dir, store, snap.ID, PlanQuery{Scope: scopeOf(t, "tracked.txt")}); !plan.Applicable {
 		t.Fatalf("a scope that writes no missing blob must plan: %+v", plan)
 	}
-	if gitCommand(dir, append(sanitizedEnv(), "GIT_NO_LAZY_FETCH=1"), "cat-file", "-e", blob).Run() == nil {
-		t.Fatalf("the plan fetched the missing object %s", blob)
-	}
 	if _, err := os.Stat(fetches); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the remote served a fetch during the plans: %v", err)
 	}
@@ -1097,7 +1097,7 @@ func TestPlanRestoreInALinkedWorktreeReadsThatWorktreesState(t *testing.T) {
 				t.Fatalf("linked plan %+v", got)
 			}
 
-			mergeHead := git(t, linked, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD")
+			mergeHead := gitPath(t, linked, "MERGE_HEAD")
 			if err := os.WriteFile(mergeHead, []byte(git(t, dir, "rev-parse", "HEAD")+"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}

@@ -26,22 +26,20 @@ const (
 	coreGroupEnv    = "AGENT_SNAP_TEST_CORE_GROUP"
 )
 
+var childModes = map[string]func(args []string) error{
+	printSessionArg: func([]string) error { return printSession() },
+	restoreCoreArg:  func(args []string) error { return runRestoreCore(args[0], args[1], args[2]) },
+}
+
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
-		var err error
-		switch os.Args[1] {
-		case printSessionArg:
-			err = printSession()
-		case restoreCoreArg:
-			err = runRestoreCore(os.Args[2], os.Args[3], os.Args[4])
-		default:
-			os.Exit(m.Run())
+		if mode, ok := childModes[os.Args[1]]; ok {
+			if err := mode(os.Args[2:]); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			os.Exit(0)
 		}
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }
@@ -143,7 +141,7 @@ func runRestoreCore(dir, id, log string) error {
 	if noteErr != nil {
 		return noteErr
 	}
-	if outcome := decideOutcome(end.status, err, after, steps.computed.resultTree); outcome != outcomeApplied {
+	if outcome := decideOutcome(end.status, err, after, steps.computed.resultTree); outcome != OutcomeApplied {
 		return fmt.Errorf("outcome %s, capture error %v, git error %q", outcome, err, end.errorText)
 	}
 	return nil
@@ -836,7 +834,7 @@ func TestRestoreStderrReadIsBounded(t *testing.T) {
 	})
 }
 
-func restoreWriteCase(t *testing.T, beforeWrite func(dir string)) (writeEnd, restoreOutcome) {
+func restoreWriteCase(t *testing.T, beforeWrite func(dir string)) (writeEnd, RestoreOutcome) {
 	t.Helper()
 	ctx := context.Background()
 	dir := testRepo(t)
@@ -878,14 +876,14 @@ func TestRestoreWriteStderrOnAFullFileSystem(t *testing.T) {
 
 	t.Run("git exits 0 and the capture equals the result", func(t *testing.T) {
 		end, outcome := restoreWriteCase(t, noEdit)
-		if outcome != outcomeApplied || end.errorText != "" {
+		if outcome != OutcomeApplied || end.errorText != "" {
 			t.Fatalf("outcome %s, error %q", outcome, end.errorText)
 		}
 	})
 
 	t.Run("git refuses and the capture differs", func(t *testing.T) {
 		end, outcome := restoreWriteCase(t, editPlannedPath(t))
-		if outcome != outcomeStopped || end.errorText != "git exited with status 128" {
+		if outcome != OutcomeStopped || end.errorText != "git exited with status 128" {
 			t.Fatalf("outcome %s, error %q", outcome, end.errorText)
 		}
 	})
@@ -893,7 +891,7 @@ func TestRestoreWriteStderrOnAFullFileSystem(t *testing.T) {
 
 func TestRestoreWriteReportsGitsStandardError(t *testing.T) {
 	end, outcome := restoreWriteCase(t, editPlannedPath(t))
-	if outcome != outcomeStopped {
+	if outcome != OutcomeStopped {
 		t.Fatalf("outcome = %s, want stopped", outcome)
 	}
 	if !strings.HasPrefix(end.errorText, "git exited with status 128\n") || !strings.Contains(end.errorText, "tracked.txt") {
@@ -909,16 +907,16 @@ func TestRestoreOutcomeFollowsGitsExitAndTheCapture(t *testing.T) {
 		status     writeStatus
 		captureErr error
 		after      string
-		want       restoreOutcome
+		want       RestoreOutcome
 	}{
-		{"git 0, at the result", writeExitedZero, nil, result, outcomeApplied},
-		{"git 0, elsewhere", writeExitedZero, nil, other, outcomeUnknown},
-		{"git failed, elsewhere", writeFailed, nil, other, outcomeStopped},
-		{"git failed, at the result", writeFailed, nil, result, outcomeUnknown},
-		{"git 0, capture failed", writeExitedZero, failed, "", outcomeUnknown},
-		{"git failed, capture failed", writeFailed, failed, "", outcomeUnknown},
-		{"wait failed, at the result", writeUnobserved, nil, result, outcomeUnknown},
-		{"wait failed, elsewhere", writeUnobserved, nil, other, outcomeUnknown},
+		{"git 0, at the result", writeExitedZero, nil, result, OutcomeApplied},
+		{"git 0, elsewhere", writeExitedZero, nil, other, OutcomeUnknown},
+		{"git failed, elsewhere", writeFailed, nil, other, OutcomeStopped},
+		{"git failed, at the result", writeFailed, nil, result, OutcomeUnknown},
+		{"git 0, capture failed", writeExitedZero, failed, "", OutcomeUnknown},
+		{"git failed, capture failed", writeFailed, failed, "", OutcomeUnknown},
+		{"wait failed, at the result", writeUnobserved, nil, result, OutcomeUnknown},
+		{"wait failed, elsewhere", writeUnobserved, nil, other, OutcomeUnknown},
 	}
 	for _, tc := range cases {
 		if got := decideOutcome(tc.status, tc.captureErr, tc.after, result); got != tc.want {
