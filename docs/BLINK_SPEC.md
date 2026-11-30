@@ -243,7 +243,7 @@ The executable is `agent-snap`. Blink is the product name in documentation and p
 - A transition to busy cancels pending idle work and aborts idle work already in flight.
 - `session.deleted` cancels work for that session and removes session state.
 - During disposal, reject new events, flush pending snapshots, abort remaining work, and close the core client.
-- Expose `agent_snap_create(reason?, cwd?)`, `agent_snap_list(cwd?, limit?)`, `agent_snap_get(id, cwd?)`, `agent_snap_diff(from, to, offset?, max_patch_bytes?, cwd?)`, and `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)` with caller cancellation support.
+- Expose `agent_snap_create(reason?, cwd?)`, `agent_snap_list(cwd?, limit?)`, `agent_snap_get(id, cwd?)`, `agent_snap_diff(from, to, offset?, max_patch_bytes?, cwd?)`, `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)`, and `agent_snap_retention_report(offset?, cwd?)` with caller cancellation support.
 - Send host `opencode` on every create, with source `session-start` (`session.created`), `session-idle` (`session.idle`), or `tool` (`agent_snap_create`).
 
 #### Pi Coding Agent
@@ -251,17 +251,19 @@ The executable is `agent-snap`. Blink is the product name in documentation and p
 - At `session_start`, create a `session-start` baseline and await it as a session-start barrier. Failure is logged rather than propagated.
 - At `agent_settled`, create an `agent-settled` snapshot through the same 1.5-second coalescing policy.
 - At `session_shutdown`, flush queued work, dispose the scheduler, await tracked baselines, and close the client.
-- Expose `agent_snap_create(reason?, cwd?)`, `agent_snap_list(cwd?, limit?)`, `agent_snap_get(id, cwd?)`, `agent_snap_diff(from, to, offset?, max_patch_bytes?, cwd?)`, `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)`, `agent-snap-create`, `agent-snap-list`, `agent-snap-get <id>`, and `agent-snap-diff <from> <to>`. The diff command shows the first 12 lines of the tool's text.
+- Expose `agent_snap_create(reason?, cwd?)`, `agent_snap_list(cwd?, limit?)`, `agent_snap_get(id, cwd?)`, `agent_snap_diff(from, to, offset?, max_patch_bytes?, cwd?)`, `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)`, `agent_snap_retention_report(offset?, cwd?)`, `agent-snap-create`, `agent-snap-list`, `agent-snap-get <id>`, and `agent-snap-diff <from> <to>`. The diff command shows the first 12 lines of the tool's text.
 - Send host `pi` on every create, with source `session-start` (`session_start`), `agent-settled` (`agent_settled`), `tool` (`agent_snap_create`), or `command` (`agent-snap-create`).
 
 #### Both hosts
 
 - The diff tool returns the page as text that lists every file on the page with its status and line counts, then the included hunks, then the `offset` or `max_patch_bytes` to request next when the page does not finish the diff. It ends by naming the citation form from FR-14.
 - The diff tool result is Git evidence only. Hosts MUST NOT add generated summaries, rankings, or opinions to it.
-- Host tool text prints each value that comes from the repository or a caller through one quoting rule. The values are entry and file paths, `old_path`, scope `paths`, `unmatched`, `changed_files`, snapshot `reason`, and origin `source` and `host`. A value that holds a C0 control character, DEL, a C1 control character, U+2028, U+2029, a double quote, or a backslash is printed in double quotes. Inside the quotes, a backslash is written `\\`, a double quote is written `\"`, and the controls `\a`, `\b`, `\t`, `\n`, `\v`, `\f`, and `\r` use their C escapes. Any other character of those classes is written as the three-digit octal escape of each UTF-8 byte, as in `\033`. A value with none of those characters is printed unchanged, including spaces and non-ASCII text. Non-ASCII text stays raw, as with Git's `core.quotePath=false`. Octal escapes would make every non-English name unreadable, and a letter cannot start a new line. A quoted value is one token on one line, so a name cannot forge a header, an entry, a total, or the closing sentence. Hunk text is evidence and is printed as Git printed it. The JSON results are unchanged.
+- Host tool text prints each value that comes from the repository or a caller through one quoting rule. The values are entry and file paths, `old_path`, scope `paths`, `unmatched`, `changed_files`, the retention report `worktree`, snapshot `reason`, and origin `source` and `host`. A value that holds a C0 control character, DEL, a C1 control character, U+2028, U+2029, a double quote, or a backslash is printed in double quotes. Inside the quotes, a backslash is written `\\`, a double quote is written `\"`, and the controls `\a`, `\b`, `\t`, `\n`, `\v`, `\f`, and `\r` use their C escapes. Any other character of those classes is written as the three-digit octal escape of each UTF-8 byte, as in `\033`. A value with none of those characters is printed unchanged, including spaces and non-ASCII text. Non-ASCII text stays raw, as with Git's `core.quotePath=false`. Octal escapes would make every non-English name unreadable, and a letter cannot start a new line. A quoted value is one token on one line, so a name cannot forge a header, an entry, a total, or the closing sentence. Hunk text is evidence and is printed as Git printed it. The JSON results are unchanged.
 - The restore plan tool returns the page as text. It says whether the plan is applicable, lists each repository blocker and unmatched scope path, and gives the totals. It then lists every entry on the page with its action, flags, and blocker. When `next_offset` is present, it names the `offset` and `current_tree` to request next. It ends by saying that the plan changed nothing and that this release cannot apply a restore.
 - The restore plan tool maps `current_tree` to the client option `currentTree` and passes an option only when the caller set it. The tool schema bounds `paths` to 1 to 100 strings and `offset` to 0 through 2147483647. The binary decides every other rule on `paths`, `offset`, and `current_tree`, and the tool lets its errors reach the host.
 - The restore plan tool result is Git evidence only. Hosts MUST NOT add generated summaries, rankings, or opinions to it.
+- The retention report tool (FR-17) returns the page as text. It lists each namespace with its worktree, counts, oldest and newest snapshot, `latest` state, and digest, and names the `offset` to request next when the page does not finish the report. It passes `offset` only when the caller set it, and bounds it in its schema to 0 through 2147483647. Its errors reach the host, so a binary that answers `-32601` shows the message of `SnapRetentionReportUnsupportedError`. It ends with the line for the person that FR-17 gives, which never tells the agent to run the drop command.
+- Neither host registers a tool or a command that deletes a snapshot ref.
 
 ### FR-12: Snapshot lookup
 
@@ -641,7 +643,7 @@ Errors:
 
 ### FR-17: Retention report
 
-**Status:** The Store, the protocol, the TypeScript client, and the CLI are built. The host tools are not. [`RETENTION.md`](RETENTION.md) records the design, its evidence, and the order of the pull requests that build it. Each of those pull requests adds its layer to FR-8 through FR-11 and section 7.1.
+**Status:** Built in every layer. The Store, protocol, TypeScript client, CLI, and host tools all ship the read-only report. [`RETENTION.md`](RETENTION.md) records the design, its evidence, and the order of the pull requests that build it. Each of those pull requests adds its layer to FR-8 through FR-11 and section 7.1.
 
 A retention report lists every snapshot namespace in the repository. It is read-only. Blink never deletes a snapshot ref on its own, and no create, list, host event, or timer deletes one.
 

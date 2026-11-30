@@ -16,12 +16,16 @@ working. See the repository README for full details.
 - Tools: `agent_snap_create(reason?, cwd?)`, `agent_snap_list(cwd?, limit?)`,
   `agent_snap_get(id, cwd?)`,
   `agent_snap_diff(from, to, offset?, max_patch_bytes?, cwd?)`,
-  `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)`. Every
+  `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)`,
+  `agent_snap_retention_report(offset?, cwd?)`. Every
   tool honours the caller's abort signal. `agent_snap_diff` returns one page of Git
   evidence and names the `offset` of the next page.
   `agent_snap_restore_plan` returns one page of a read-only restore plan,
   names the `offset` and `current_tree` of the next page, and changes
-  nothing. This release cannot apply a restore. Tool text prints a path, a
+  nothing. This release cannot apply a restore.
+  `agent_snap_retention_report` returns one page of a read-only report of every
+  snapshot namespace, names the `offset` of the next page, and ends with a line
+  for the person. No tool deletes. Tool text prints a path, a
   reason, or an origin value in double quotes with C escapes when it holds a
   control character, a double quote, or a backslash, so a file name cannot
   forge a line.

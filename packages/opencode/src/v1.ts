@@ -1,7 +1,7 @@
 import { tool } from "@opencode-ai/plugin"
 import type { Hooks, Plugin } from "@opencode-ai/plugin"
 import { SnapClient } from "@agent-snap/core"
-import { createAgentSnap, DESCRIPTIONS, DIFF_BOUNDS, RESTORE_PLAN_BOUNDS, type AgentSnapDeps } from "./snapshots.js"
+import { createAgentSnap, DESCRIPTIONS, DIFF_BOUNDS, RESTORE_PLAN_BOUNDS, RETENTION_REPORT_BOUNDS, type AgentSnapDeps } from "./snapshots.js"
 
 export interface AgentSnapPluginDeps extends AgentSnapDeps {
   directory: string
@@ -85,6 +85,20 @@ export function createAgentSnapPlugin(deps: AgentSnapPluginDeps): Hooks {
           cwd: tool.schema.string().describe(DESCRIPTIONS.cwd).optional(),
         },
         execute: (args, ctx) => snap.restorePlan(args.cwd ?? ctx.directory, args, ctx.abort),
+      }),
+      agent_snap_retention_report: tool({
+        description: DESCRIPTIONS.retentionReport,
+        args: {
+          offset: tool.schema
+            .number()
+            .int()
+            .min(RETENTION_REPORT_BOUNDS.offset.min)
+            .max(RETENTION_REPORT_BOUNDS.offset.max)
+            .describe(DESCRIPTIONS.retentionOffset)
+            .optional(),
+          cwd: tool.schema.string().describe(DESCRIPTIONS.cwd).optional(),
+        },
+        execute: (args, ctx) => snap.retentionReport(args.cwd ?? ctx.directory, args, ctx.abort),
       }),
     },
     dispose: () => snap.dispose(),

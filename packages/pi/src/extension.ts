@@ -11,6 +11,8 @@ import {
   type SnapRestoreEntry,
   type SnapRestorePlan,
   type SnapRestorePlanOptions,
+  type SnapRetentionNamespace,
+  type SnapRetentionReport,
   type SnapSnapshot,
   type SnapSnapshotDetail,
 } from "@agent-snap/core"
@@ -132,6 +134,27 @@ function formatRestorePlan(plan: SnapRestorePlan): string {
     out += `\nEntries from ${plan.next_offset + 1} on are not shown. Call agent_snap_restore_plan with ${same}, offset ${plan.next_offset}, and current_tree ${plan.current_tree}.\n`
   }
   return `${out}\nThis plan changed nothing. This release cannot apply a restore.`
+}
+
+function formatRetentionNamespace(entry: SnapRetentionNamespace): string {
+  const worktree = entry.worktree === undefined ? "none" : quoteName(entry.worktree)
+  const stamps = [entry.oldest === undefined ? "" : `  oldest: ${entry.oldest.id} ${entry.oldest.created_at}\n`, entry.newest === undefined ? "" : `  newest: ${entry.newest.id} ${entry.newest.created_at}\n`].join("")
+  return `namespace ${entry.namespace}${entry.current ? " (current)" : ""}\n  worktree: ${worktree}\n  refs: ${entry.refs}, snapshots: ${entry.snapshots}, broken: ${entry.broken}\n${stamps}  latest: ${entry.latest}\n  digest: ${entry.digest}\n`
+}
+
+function formatRetentionReport(report: SnapRetentionReport): string {
+  const { totals, namespaces, offset } = report
+  let out = `Git evidence: retention report (read-only)\n${totals.namespaces} namespaces, ${totals.refs} refs, ${totals.other} other refs outside any namespace.\n`
+  if (totals.namespaces === 0) {
+    out += "No snapshot namespaces.\n"
+  } else {
+    out += namespaces.length === 0 ? `No namespaces at offset ${offset}.\n` : `Namespaces ${offset + 1}-${offset + namespaces.length} of ${totals.namespaces}.\n`
+    if (namespaces.length > 0) out += `\n${namespaces.map(formatRetentionNamespace).join("\n")}`
+  }
+  if (report.next_offset !== undefined) {
+    out += `\nNamespaces from ${report.next_offset + 1} on are not shown. Call agent_snap_retention_report with offset ${report.next_offset}.\n`
+  }
+  return `${out}\nThis report changed nothing. A person can drop one namespace from their own terminal with \`agent-snap drop <namespace> --digest <digest>\`.`
 }
 
 function restorePlanOptions(paths: string[] | undefined, offset: number | undefined, currentTree: string | undefined): SnapRestorePlanOptions {
@@ -282,6 +305,26 @@ export function createAgentSnapExtension(deps: AgentSnapExtensionDeps): (pi: Ext
     },
   })
 
+  const retentionReportTool = defineTool({
+    name: "agent_snap_retention_report",
+    label: "Agent Snap: Retention report",
+    description:
+      "List every snapshot namespace in the repository with its worktree, ref counts, oldest and newest snapshot, the state of latest, and a digest. Read-only: it changes nothing. Large reports are paged: pass the offset the output names.",
+    promptSnippet: "agent_snap_retention_report(offset?, cwd?) - list every agent-snap snapshot namespace in the repository with its worktree and ref counts",
+    parameters: Type.Object({
+      offset: Type.Optional(Type.Integer({ minimum: 0, maximum: 2147483647, description: "Index of the first namespace to show; use the offset the previous page named" })),
+      cwd: Type.Optional(Type.String({ description: "Repository directory; defaults to the session directory" })),
+    }),
+    async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+      const cwd = params.cwd ?? ctx.cwd
+      const report = await client.retentionReport(cwd, params.offset, signal)
+      return {
+        content: [{ type: "text", text: formatRetentionReport(report) }],
+        details: { report },
+      }
+    },
+  })
+
   return function agentSnapExtension(pi: ExtensionAPI): void {
     pi.on("session_start", async (_event, ctx) => {
       // Barrier: the session does not proceed until the baseline snapshot
@@ -319,6 +362,7 @@ export function createAgentSnapExtension(deps: AgentSnapExtensionDeps): (pi: Ext
     pi.registerTool(getTool)
     pi.registerTool(diffTool)
     pi.registerTool(restorePlanTool)
+    pi.registerTool(retentionReportTool)
 
     pi.registerCommand("agent-snap-create", {
       description: "Create an agent-snap snapshot of the working tree (optional reason as argument)",

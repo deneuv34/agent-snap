@@ -191,8 +191,8 @@ deletes a ref.
 
 Mixed versions: a binary without `snapshot.retention_report` answers `-32601`.
 `SnapClient` calls it. The CLI command `retention-report` reads the same report
-from the repository and does not need the method. The host tools do not call it
-yet.
+from the repository and does not need the method. The host tools call it
+through `SnapClient`, so they need a binary that answers it.
 
 ### Snapshot origin
 
@@ -321,8 +321,10 @@ Public surface:
 success and error payload is runtime-validated before it reaches a host.
 
 `retentionReport` needs a binary that answers `snapshot.retention_report`.
-Against an older binary, only `retentionReport` fails, with
-`SnapRetentionReportUnsupportedError`. The export is additive, and `SnapLike`
+Against an older binary, only `retentionReport` and the
+`agent_snap_retention_report` tool fail, with
+`SnapRetentionReportUnsupportedError`. Both hosts let that error reach the
+person, and its message says to upgrade `agent-snap`. The export is additive, and `SnapLike`
 gains a required `retentionReport` method, so an outside implementation must
 add it.
 
@@ -362,6 +364,7 @@ request fails closed.
 | `agent_snap_get(id, cwd?)` | Describe one snapshot. Read-only. |
 | `agent_snap_diff(from, to, offset?, max_patch_bytes?, cwd?)` | One page of the diff between two snapshots, as Git evidence text. Read-only. |
 | `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)` | One page of the restore plan for a snapshot, as Git evidence text. Read-only. Needs a binary that answers `snapshot.restore_plan`. Applies nothing. |
+| `agent_snap_retention_report(offset?, cwd?)` | One page of the retention report, as Git evidence text. Read-only. Needs a binary that answers `snapshot.retention_report`. Ends with a line for the person and registers no tool that deletes. |
 
 ## Pi extension (`@agent-snap/pi`)
 
@@ -377,6 +380,7 @@ packed tarball through Pi 0.84.1, the floor of the range. Manifest key:
 | `session_shutdown` | Flush, then close the client. |
 | `agent_snap_create` / `agent_snap_list` / `agent_snap_get` / `agent_snap_diff` | Tools. |
 | `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)` | Tool. One page of the restore plan, as Git evidence text. Read-only. Needs a binary that answers `snapshot.restore_plan`. Pi has no command for it. |
+| `agent_snap_retention_report(offset?, cwd?)` | Tool. One page of the retention report, as Git evidence text. Read-only. Needs a binary that answers `snapshot.retention_report`. Ends with a line for the person. Pi has no command for it and no tool or command that deletes. |
 | `agent-snap-create` / `agent-snap-list` / `agent-snap-get <id>` / `agent-snap-diff <from> <to>` | Commands. |
 | Origin | Host `pi`; source `session-start`, `agent-settled`, `tool`, or `command`. |
 

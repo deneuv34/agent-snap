@@ -23,11 +23,13 @@ that decision, with install and rollback steps.
    - `@agent-snap/opencode` — an OpenCode plugin (baseline at
      `session.created`, coalesced snapshot at `session.idle`, plus
      `agent_snap_create` / `agent_snap_list` / `agent_snap_get` /
-     `agent_snap_diff` / `agent_snap_restore_plan` tools).
+     `agent_snap_diff` / `agent_snap_restore_plan` /
+     `agent_snap_retention_report` tools).
    - `@agent-snap/pi` — a Pi Coding Agent extension (baseline at
      `session_start`, coalesced snapshot at `agent_settled`, cleanup at
      `session_shutdown`, plus `agent_snap_create` / `agent_snap_list` /
-     `agent_snap_get` / `agent_snap_diff` / `agent_snap_restore_plan` tools and
+     `agent_snap_get` / `agent_snap_diff` / `agent_snap_restore_plan` /
+     `agent_snap_retention_report` tools and
      `agent-snap-create` / `agent-snap-list` / `agent-snap-get` /
      `agent-snap-diff` commands).
 3. Every create builds a tree from a **temporary index**
@@ -149,9 +151,9 @@ on any error, including a stale `--current-tree`.
 at most 100 per page, and changes nothing. Each namespace has its ref and
 snapshot counts, its oldest and newest identifiers, the state of `latest`, the
 worktree that maps to it, and a digest of its refs. `next_offset` names the
-next page. No JSONL method deletes a ref. `SnapClient` calls this method, and
-the CLI prints the same report, both as described below. The host tools do not
-show it yet. See FR-17 in
+next page. No JSONL method deletes a ref. `SnapClient` calls this method, the
+CLI prints the same report, and both hosts show it, all as described below. See
+FR-17 in
 [`docs/BLINK_SPEC.md`](docs/BLINK_SPEC.md).
 
 `client.restorePlan(cwd, id, { paths?, offset?, currentTree? }, signal?)`
@@ -174,6 +176,12 @@ The CLI exposes the same report as
 100 namespaces, and `--offset` takes an integer from 0 through 2147483647. The
 command exits `0` when it prints a report and `1` on any error. It writes
 nothing, and it deletes nothing.
+
+Both hosts expose the report as `agent_snap_retention_report(offset?, cwd?)`.
+The tool is read-only and returns one page as text. It names the `offset` to
+request next. It ends with a line for the person, who can drop a namespace from
+their own terminal. Neither host has a tool that deletes, and the `drop`
+command that line names is not built in this release.
 
 Both hosts expose the plan as `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)`.
 The tool is read-only and returns one page as text. It names the `offset` and
@@ -201,8 +209,9 @@ or copy the built package into `.opencode/plugins/`. The plugin:
 - coalesces `session.idle` bursts (1.5 s window) into one settled snapshot,
 - exposes `agent_snap_create(reason?, cwd?)`, `agent_snap_list(cwd?, limit?)`,
   `agent_snap_get(id, cwd?)`,
-  `agent_snap_diff(from, to, offset?, max_patch_bytes?, cwd?)`, and
-  `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)` tools,
+  `agent_snap_diff(from, to, offset?, max_patch_bytes?, cwd?)`,
+  `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)`, and
+  `agent_snap_retention_report(offset?, cwd?)` tools,
 - records host `opencode` and source `session-start`, `session-idle`, or
   `tool` on each snapshot.
 
@@ -240,8 +249,9 @@ The extension:
   `session_shutdown`,
 - registers `agent_snap_create(reason?, cwd?)`, `agent_snap_list(cwd?, limit?)`,
   `agent_snap_get(id, cwd?)`,
-  `agent_snap_diff(from, to, offset?, max_patch_bytes?, cwd?)`, and
-  `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)` tools,
+  `agent_snap_diff(from, to, offset?, max_patch_bytes?, cwd?)`,
+  `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)`, and
+  `agent_snap_retention_report(offset?, cwd?)` tools,
 - registers `agent-snap-create`, `agent-snap-list`, `agent-snap-get <id>`, and
   `agent-snap-diff <from> <to>` commands,
 - records host `pi` and source `session-start`, `agent-settled`, `tool`, or
