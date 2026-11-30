@@ -34,6 +34,7 @@ const (
 	gitStopGrace      = 500 * time.Millisecond
 	refLockTimeout    = time.Second
 	refDirAttempts    = 5
+	latestAttempts    = 32
 	refDirDelay       = 10 * time.Millisecond
 	MaxPageOffset     = 1<<31 - 1
 	pageSize          = 200
@@ -358,7 +359,7 @@ func disabledHooks(names []string) ([]string, error) {
 }
 
 func (s *Store) recordTree(ctx context.Context, env []string, tree, head, reason string, origin Origin) (Snapshot, error) {
-	for {
+	for attempt := 1; ; attempt++ {
 		if symref, err := s.isSymref(ctx, s.latestRef()); err != nil {
 			return Snapshot{}, err
 		} else if symref {
@@ -412,7 +413,7 @@ func (s *Store) recordTree(ctx context.Context, env []string, tree, head, reason
 		if latestErr == nil {
 			latestHash = latest
 		}
-		committed, err := s.commitRefs(ctx, id, commit, latestHash, env)
+		committed, refusal, err := s.commitRefs(ctx, id, commit, latestHash, env)
 		if err != nil {
 			return Snapshot{}, err
 		}
@@ -422,6 +423,9 @@ func (s *Store) recordTree(ctx context.Context, env []string, tree, head, reason
 				return Snapshot{}, err
 			}
 			return Snapshot{ID: id, Commit: commit, Reason: reason, CreatedAt: now, Origin: origin, ChangedFiles: changed}, nil
+		}
+		if attempt == latestAttempts {
+			return Snapshot{}, fmt.Errorf("update refs: latest changed under each of %d transactions of one create: %s", latestAttempts, refusal)
 		}
 	}
 }
@@ -552,28 +556,40 @@ func (s *Store) isSymref(ctx context.Context, ref string) (bool, error) {
 	return false, fmt.Errorf("inspect ref %s: %w", ref, err)
 }
 
+func latestMoved(stderr string) bool { return strings.Contains(stderr, "but expected") }
+
+func latestCreated(stderr string) bool { return strings.Contains(stderr, "reference already exists") }
+
+func latestDeleted(stderr, latest string) bool {
+	return lastLine(stderr) == "fatal: prepare: cannot lock ref '"+latest+"': unable to resolve reference '"+latest+"'"
+}
+
+func lastLine(stderr string) string {
+	stderr = strings.TrimRight(stderr, "\r\n")
+	return strings.TrimSuffix(stderr[strings.LastIndexByte(stderr, '\n')+1:], "\r")
+}
+
 // commitRefs atomically updates the item ref and moves latest using a
-// compare-and-swap transaction. It returns false when another process moved
-// latest concurrently (the caller retries). An empty expectedLatest is
-// encoded as the object format's all-zero OID, meaning "latest must not
-// exist yet". update-ref runs with --no-deref so a symbolic snapshot ref can
-// never redirect the write onto a real branch; symbolic refs are rejected
-// outright. A ref lock held past refLockTimeout fails the call and is never
-// removed, because a stale lock and one that a live Git holds look the same.
+// compare-and-swap transaction. An empty expectedLatest is encoded as the
+// object format's all-zero OID, meaning "latest must not exist yet".
+// update-ref runs with --no-deref so a symbolic snapshot ref can never
+// redirect the write onto a real branch; symbolic refs are rejected outright.
+// A ref lock held past refLockTimeout fails the call and is never removed,
+// because a stale lock and one that a live Git holds look the same.
 // A ref directory that a concurrent pack-refs --prune removed is attempted at
 // most refDirAttempts times, because Git prints the same message for a
 // permission failure on that directory.
-func (s *Store) commitRefs(ctx context.Context, id, commit, expectedLatest string, extraEnv []string) (bool, error) {
+func (s *Store) commitRefs(ctx context.Context, id, commit, expectedLatest string, extraEnv []string) (committed bool, refusal string, err error) {
 	itemsRef := s.itemsRef() + id
 	if symref, err := s.isSymref(ctx, itemsRef); err != nil {
-		return false, err
+		return false, "", err
 	} else if symref {
-		return false, fmt.Errorf("snapshot ref %s is a symbolic ref; refusing to update it", itemsRef)
+		return false, "", fmt.Errorf("snapshot ref %s is a symbolic ref; refusing to update it", itemsRef)
 	}
 	if symref, err := s.isSymref(ctx, s.latestRef()); err != nil {
-		return false, err
+		return false, "", err
 	} else if symref {
-		return false, fmt.Errorf("snapshot ref %s is a symbolic ref; refusing to update it", s.latestRef())
+		return false, "", fmt.Errorf("snapshot ref %s is a symbolic ref; refusing to update it", s.latestRef())
 	}
 
 	expected := expectedLatest
@@ -588,27 +604,27 @@ func (s *Store) commitRefs(ctx context.Context, id, commit, expectedLatest strin
 
 	delay := refDirDelay
 	for attempt := 1; ; attempt++ {
-		_, err := s.gitStdin(ctx, extraEnv, b.String(), "-c", fmt.Sprintf("core.filesRefLockTimeout=%d", refLockTimeout.Milliseconds()), "update-ref", "--no-deref", "--stdin")
+		_, err := s.gitStdin(ctx, extraEnv, b.String(), "-c", fmt.Sprintf("core.filesRefLockTimeout=%d", refLockTimeout.Milliseconds()), "-c", fmt.Sprintf("reftable.lockTimeout=%d", refLockTimeout.Milliseconds()), "update-ref", "--no-deref", "--stdin")
 		if err == nil {
-			return true, nil
+			return true, "", nil
 		}
 		out := stderrOf(err)
-		if strings.Contains(out, "but expected") || strings.Contains(out, "reference already exists") {
-			return false, nil
+		if latestMoved(out) || latestCreated(out) || expectedLatest != "" && latestDeleted(out, s.latestRef()) {
+			return false, lastLine(out), nil
 		}
 		dirUncreatable := false
 		for _, ref := range []string{itemsRef, s.latestRef()} {
 			if strings.Contains(out, "cannot lock ref '"+ref+"': Unable to create '") && strings.Contains(out, "': File exists") {
-				return false, fmt.Errorf("snapshot ref lock %s.lock in the Git directory stayed held for %s; remove it only when no agent-snap or Git process is running in this repository", ref, refLockTimeout)
+				return false, "", fmt.Errorf("snapshot ref lock %s.lock in the Git directory stayed held for %s; a drop or another create may hold it, and running the create again can succeed; remove it only when no agent-snap or Git process is running in this repository", ref, refLockTimeout)
 			}
 			dirUncreatable = dirUncreatable || strings.Contains(out, "cannot lock ref '"+ref+"': unable to create directory for ")
 		}
 		if attempt == refDirAttempts || !dirUncreatable {
-			return false, fmt.Errorf("update refs: %w", err)
+			return false, "", fmt.Errorf("update refs: %w", err)
 		}
 		select {
 		case <-ctx.Done():
-			return false, fmt.Errorf("update refs: %w", ctx.Err())
+			return false, "", fmt.Errorf("update refs: %w", ctx.Err())
 		case <-time.After(delay):
 		}
 		delay *= 2

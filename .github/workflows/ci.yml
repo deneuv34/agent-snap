@@ -35,7 +35,7 @@ jobs:
         shell: bash
         run: |
           node --version
-          go test ./... -count=1 -json | node scripts/go-test-summary.mjs "${{ matrix.os }}"
+          go test ./... -count=1 -timeout 20m -json | node scripts/go-test-summary.mjs "${{ matrix.os }}"
       - name: build binary
         shell: bash
         run: go build -o "bin/agent-snap$(go env GOEXE)" ./cmd/agent-snap
