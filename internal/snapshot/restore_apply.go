@@ -321,6 +321,8 @@ func (r *restoreRun) prepareWrite() error {
 	return nil
 }
 
+// Everything that can fail or wait runs in prepareWrite, before the signal
+// catch, so a stop signal still cancels it.
 func (r *restoreRun) startWrite() (restoreNext, error) {
 	if err := r.prepareWrite(); err != nil {
 		return nil, err
