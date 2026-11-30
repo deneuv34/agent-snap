@@ -5,8 +5,7 @@ import (
 	"fmt"
 )
 
-// RestoreOutcome is what a restore reports once its write started. A refusal
-// before the write is an error and never an outcome.
+// A refusal before the write is an error, never an outcome.
 type RestoreOutcome string
 
 const (
@@ -16,8 +15,8 @@ const (
 	OutcomeUnknown        RestoreOutcome = "unknown"
 )
 
-// RestoreStage names what a restore runs when it discards a stop signal. The
-// process group that goes with it is the one the lock file names.
+// RestoreStage names what a restore runs when it discards a stop signal, paired
+// with the process group that the lock file names.
 type RestoreStage string
 
 const (
@@ -25,8 +24,8 @@ const (
 	StageCheck RestoreStage = "check"
 )
 
-// RestoreRequest holds the five values that bind a restore to a plan. An
-// unset Scope is refused, so no input means the whole tree by accident.
+// RestoreRequest refuses an unset Scope, so omitted input never restores the
+// whole tree.
 type RestoreRequest struct {
 	Snapshot    string
 	Backup      string
