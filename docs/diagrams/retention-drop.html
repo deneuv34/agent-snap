@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Seeing and reclaiming snapshot storage · Blink</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;   /* white-smoke */
+      --color-ink:     #2d3142;   /* jet-black */
+      --color-muted:   #4f5d75;   /* blue-slate */
+      --color-accent:  #bf4520;   /* burnt-tangerine */
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif KR', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+    /* The SVG holds its readable width (min-width == the viewBox width, so the
+       type ramp is never silently scaled down). This wrapper lets a narrow
+       screen scroll the diagram instead of the whole page. */
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    .subtitle { font-family: var(--font-sans); font-size: 0.9rem; line-height: 1.5; color: var(--color-muted); max-width: 46rem; margin: -0.75rem 0 1.5rem; }
+    .subtitle code, .sources { font-family: var(--font-mono); font-size: 0.8em; }
+    .sources { color: var(--color-muted); margin-top: 1rem; padding-top: 0.75rem; border-top: 1px solid rgba(45,49,66,0.12); line-height: 1.5; }
+
+    svg { width: 100%; min-width: 960px; display: block; }
+    /* Paper has no scrollbar, so the local scroller would clip instead of
+       scroll. Let the diagram scale down to the sheet: smaller but whole
+       beats sharp but cut off. Must come after the svg rule above - a media
+       query adds no specificity, so a later plain rule would win. */
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Steps · Blink retention</p>
+    <h1>Seeing and reclaiming snapshot storage</h1>
+    <p class="subtitle">A developer removes the linked worktree <code>../shop-api-hotfix</code> from <code>shop-api</code>. The read-only report ships today. The drop is designed in FR-18 and not built, so this branch's CLI has no <code>drop</code> command.</p>
+
+    <!-- Replace retention-drop with a unique slug for this diagram before export. -->
+    <div class="diagram-container">
+      <svg viewBox="0 0 960 412" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="retention-drop-title retention-drop-desc">
+        <title id="retention-drop-title">Seeing and reclaiming snapshot storage</title>
+        <desc id="retention-drop-desc">Five steps from a removed worktree's leftover snapshot refs to freed disk: the shipped read-only retention report, then the proposed FR-18 drop, confirmed by a code typed at a terminal, written to a record before one all-or-nothing Git transaction, and followed by git gc.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+
+          <!-- OPTIONAL: dot-pattern background. Uncomment the <pattern> and the second <rect> below if you want the dotted paper look. -->
+          <!--
+          <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="0.9" fill="rgba(45,49,66,0.10)"/>
+          </pattern>
+          -->
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+        <!-- <rect width="100%" height="100%" fill="url(#dots)" opacity="0.55"/> -->
+
+        <g aria-hidden="true">
+  <rect x="392" y="24" width="528" height="272" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.30)" stroke-width="1" stroke-dasharray="4,3"/>
+</g>
+<g font-family="'Geist Mono', ui-monospace, monospace" font-size="8" font-weight="500" letter-spacing="0.14em" fill="#4f5d75">
+  <text x="40" y="44">SHIPPED</text>
+  <text x="404" y="44">PROPOSED · FR-18 · NOT BUILT</text>
+</g>
+<g aria-hidden="true">
+  <rect x="40" y="112" width="176" height="48" fill="rgba(45,49,66,0.05)" data-role="rail" data-step="remove" data-index="1"/>
+  <rect x="216" y="112" width="176" height="48" fill="rgba(45,49,66,0.09)" data-role="rail" data-step="report" data-index="2"/>
+  <rect x="392" y="112" width="176" height="48" fill="rgba(191,69,32,0.08)" data-role="rail" data-step="confirm" data-index="3" data-focal="true"/>
+  <rect x="568" y="112" width="176" height="48" fill="rgba(45,49,66,0.09)" data-role="rail" data-step="delete" data-index="4"/>
+  <rect x="744" y="112" width="176" height="48" fill="rgba(45,49,66,0.05)" data-role="rail" data-step="free" data-index="5"/>
+</g>
+<g aria-hidden="true" stroke="#bf4520" stroke-width="1">
+  <line x1="392" y1="112.5" x2="568" y2="112.5"/>
+  <line x1="392" y1="159.5" x2="568" y2="159.5"/>
+</g>
+<g aria-hidden="true" stroke-width="1">
+  <line x1="128" y1="76" x2="128" y2="92" stroke="#bfc0c0"/>
+  <line x1="304" y1="76" x2="304" y2="92" stroke="#bfc0c0"/>
+  <line x1="480" y1="76" x2="480" y2="92" stroke="#bf4520"/>
+  <line x1="656" y1="76" x2="656" y2="92" stroke="#bfc0c0"/>
+  <line x1="832" y1="76" x2="832" y2="92" stroke="#bfc0c0"/>
+</g>
+<g font-family="'Geist Mono', ui-monospace, monospace" font-size="8" font-weight="600" letter-spacing="0.14em" text-anchor="middle">
+  <text x="128" y="64" fill="#4f5d75" data-role="number" data-step="remove">01</text>
+  <text x="304" y="64" fill="#4f5d75" data-role="number" data-step="report">02</text>
+  <text x="480" y="64" fill="#bf4520" data-role="number" data-step="confirm">03</text>
+  <text x="656" y="64" fill="#4f5d75" data-role="number" data-step="delete">04</text>
+  <text x="832" y="64" fill="#4f5d75" data-role="number" data-step="free">05</text>
+</g>
+<g aria-hidden="true" fill="#f5f5f5" stroke-width="1">
+  <circle cx="128" cy="136" r="36" stroke="#2d3142" data-role="medallion" data-step="remove"/>
+  <circle cx="304" cy="136" r="36" stroke="#2d3142" data-role="medallion" data-step="report"/>
+  <circle cx="480" cy="136" r="36" stroke="none"/>
+  <circle cx="480" cy="136" r="36" fill="rgba(191,69,32,0.08)" stroke="#bf4520" data-role="medallion" data-step="confirm" data-focal="true"/>
+  <circle cx="656" cy="136" r="36" stroke="#4f5d75" data-role="medallion" data-step="delete"/>
+  <circle cx="832" cy="136" r="36" stroke="#4f5d75" data-role="medallion" data-step="free"/>
+</g>
+<g aria-hidden="true" transform="translate(116,124)" fill="none" stroke="#2d3142" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 18a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/> <path d="M5 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/> <path d="M15 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/> <path d="M7 8l0 8"/> <path d="M9 18h6a2 2 0 0 0 2 -2v-5"/> <path d="M14 14l3 -3l3 3"/></g>
+<g aria-hidden="true" transform="translate(292,124)" fill="none" stroke="#2d3142" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"/> <path d="M21 21l-6 -6"/></g>
+<g aria-hidden="true" transform="translate(468,124)" fill="none" stroke="#bf4520" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7l5 5l-5 5"/> <path d="M12 19l7 0"/></g>
+<g aria-hidden="true" transform="translate(644,124)" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4"/> <path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2"/> <path d="M9 9l1 0"/> <path d="M9 13l6 0"/> <path d="M9 17l6 0"/></g>
+<g aria-hidden="true" transform="translate(820,124)" fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6a8 3 0 1 0 16 0a8 3 0 1 0 -16 0"/> <path d="M4 6v6a8 3 0 0 0 16 0v-6"/> <path d="M4 12v6a8 3 0 0 0 16 0v-6"/></g>
+<g font-family="'Geist', system-ui, sans-serif" font-size="12" font-weight="600" text-anchor="middle">
+  <text x="128" y="204" fill="#2d3142">Remove a worktree</text>
+  <text x="304" y="204" fill="#2d3142">List all namespaces</text>
+  <text x="480" y="204" fill="#bf4520">Confirm at a terminal</text>
+  <text x="656" y="204" fill="#2d3142">Record, then delete</text>
+  <text x="832" y="204" fill="#2d3142">Free the objects</text>
+</g>
+<g font-family="'Geist Mono', ui-monospace, monospace" font-size="9" text-anchor="middle" fill="#2d3142">
+  <text x="128" y="226">git worktree remove</text>
+  <text x="128" y="240">../shop-api-hotfix</text>
+  <text x="304" y="226">agent-snap</text>
+  <text x="304" y="240">retention-report</text>
+  <text x="480" y="226">agent-snap drop &lt;namespace&gt;</text>
+  <text x="480" y="240">--digest &lt;hex&gt;</text>
+  <text x="656" y="226">drops/&lt;UTC&gt;-&lt;namespace&gt;.txt</text>
+  <text x="656" y="240">git update-ref --stdin</text>
+  <text x="832" y="226">git gc --prune=now</text>
+  <text x="832" y="240">pack 1284 KiB → 1 KiB</text>
+</g>
+<g font-family="'Geist Mono', ui-monospace, monospace" font-size="9" text-anchor="middle" fill="#4f5d75">
+  <text x="128" y="262">Its snapshot refs stay.</text>
+  <text x="128" y="276">Blink never deletes.</text>
+  <text x="304" y="262">Worktree or none, counts,</text>
+  <text x="304" y="276">digest. Writes nothing.</text>
+  <text x="480" y="262">Type the random six-hex</text>
+  <text x="480" y="276">code the prompt shows.</text>
+  <text x="656" y="262">One stale value refuses</text>
+  <text x="656" y="276">the whole transaction.</text>
+  <text x="832" y="262">Measured by drop probe G2</text>
+  <text x="832" y="276">on five 256 KiB snapshots</text>
+</g>
+<text x="480" y="332" text-anchor="middle" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">The agent's Blink tools can run the report. None of them can drop a namespace.</text>
+<g aria-hidden="true">
+  <line x1="40" y1="356" x2="920" y2="356" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+  <text x="40" y="379" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
+  <circle cx="128" cy="376" r="6" fill="#f5f5f5" stroke="#2d3142" stroke-width="1"/>
+  <text x="140" y="379" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">Shipped</text>
+  <rect x="300" y="370" width="20" height="12" rx="2" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.30)" stroke-width="1" stroke-dasharray="4,3"/>
+  <text x="328" y="379" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">Proposed in FR-18, not built</text>
+  <circle cx="512" cy="376" r="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+  <text x="524" y="379" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">Focal: the person's gate</text>
+  <text x="920" y="379" text-anchor="end" fill="#4f5d75" font-size="11" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">Equal spacing shows order, not time.</text>
+</g>
+
+      </svg>
+    </div>
+    <p class="sources">Sources: docs/RETENTION.md, docs/BLINK_SPEC.md FR-4, FR-17 and FR-18, docs/COMPATIBILITY.md, cmd/agent-snap/main.go. Pack sizes come from the RETENTION.md drop probe, not from shop-api.</p>
+  </div>
+</body>
+</html>

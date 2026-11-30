@@ -8,6 +8,10 @@ A developer gets a read-only report of every snapshot namespace in the repositor
 
 Deleting a hidden ref is the first operation that removes Blink data.
 
+![Steps diagram. You remove the linked worktree ../shop-api-hotfix, and its snapshot refs stay. agent-snap retention-report lists every namespace and writes nothing. The proposed drop asks you to type a random code at a terminal, writes a record file, and deletes the namespace's refs in one git update-ref transaction. Then git gc --prune=now frees the objects.](diagrams/retention-drop.png)
+
+The diagram follows one removed worktree through the report that ships today and the proposed drop. [`WALKTHROUGH.md`](WALKTHROUGH.md) tells the same story for every feature.
+
 ## Phase 6 scope is a default the operator can change
 
 The first revision of this record designed a selective cleanup by age and count. Its adversarial review failed it, and the coordinator then applied a default under gate `g-retention-scope`. This revision designs that default.
