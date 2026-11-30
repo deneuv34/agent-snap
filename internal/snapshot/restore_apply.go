@@ -551,7 +551,7 @@ type statRecord struct {
 }
 
 // One record is the path, a NUL, and five fixed lines.
-var recordedStatLines = regexp.MustCompile(`^  ctime: ([0-9]+):[0-9]+\n  mtime: ([0-9]+):[0-9]+\n  dev: ([0-9]+)\tino: [0-9]+\n  uid: [0-9]+\tgid: [0-9]+\n  size: [0-9]+\tflags: [0-9]+\n`)
+var recordedStatLines = regexp.MustCompile(`^  ctime: ([0-9]+):[0-9]+\n  mtime: ([0-9]+):[0-9]+\n  dev: ([0-9]+)\tino: [0-9]+\n  uid: [0-9]+\tgid: [0-9]+\n  size: [0-9]+\tflags: [0-9a-f]+\n`)
 
 func parseRecordedStat(out string) (map[string]statRecord, error) {
 	records := map[string]statRecord{}

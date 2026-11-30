@@ -776,6 +776,10 @@ func TestRestoreParsesRecordedStat(t *testing.T) {
 			"a\nb.txt": {ctime: 10, mtime: 20, device: 5}, "a.txt": {ctime: 10, mtime: 20, device: 5},
 		}},
 		{"the largest 32-bit device", stRecord("a.txt", 10, 20, "4294967295"), map[string]statRecord{"a.txt": {ctime: 10, mtime: 20, device: 4294967295}}},
+		{"flags in hex", strings.Replace(good, "flags: 0", "flags: 4000c000", 1), map[string]statRecord{"a.txt": {ctime: 10, mtime: 20, device: 5}}},
+		{"flags of hex letters only", strings.Replace(good, "flags: 0", "flags: abcdef", 1), map[string]statRecord{"a.txt": {ctime: 10, mtime: 20, device: 5}}},
+		{"flags that are not hex", strings.Replace(good, "flags: 0", "flags: 4000g000", 1), nil},
+		{"empty flags", strings.Replace(good, "flags: 0", "flags: ", 1), nil},
 		{"a missing line", strings.Replace(good, "  uid: 501\tgid: 20\n", "", 1), nil},
 		{"a missing last line", strings.TrimSuffix(good, "  size: 9\tflags: 0\n"), nil},
 		{"a wrong key", strings.Replace(good, "mtime:", "atime:", 1), nil},
@@ -802,13 +806,8 @@ func TestRestoreParsesRecordedStat(t *testing.T) {
 	}
 }
 
-func TestRestoreReadsTheStatThatGitRecords(t *testing.T) {
-	dir := testRepo(t)
-	writeFile(t, dir, "a b.txt", "a\n")
-	writeFile(t, dir, "n\nl.txt", "newline\n")
-	writeFile(t, dir, "dir/c.txt", "c\n")
-	git(t, dir, "add", "-A")
-	store := newStore(t, dir)
+func lsFilesDebug(t *testing.T, dir string) string {
+	t.Helper()
 	cmd := exec.Command("git", "ls-files", "--debug", "-z")
 	cmd.Dir = dir
 	cmd.Env = sanitizedEnv()
@@ -816,8 +815,45 @@ func TestRestoreReadsTheStatThatGitRecords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return string(out)
+}
 
-	records, err := parseRecordedStat(string(out))
+func TestRestoreReadsTheFlagsThatGitPrintsInHex(t *testing.T) {
+	dir := testRepo(t)
+	writeFile(t, dir, "a.txt", "a\n")
+	writeFile(t, dir, "b.txt", "b\n")
+	git(t, dir, "add", "-A")
+	git(t, dir, "update-index", "--assume-unchanged", "a.txt")
+	git(t, dir, "update-index", "--skip-worktree", "b.txt")
+	git(t, dir, "update-index", "--assume-unchanged", "b.txt")
+	out := lsFilesDebug(t, dir)
+	for _, want := range []string{"flags: 8000\n", "flags: 4000c000\n"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("Git printed %q, want a line %q", out, want)
+		}
+	}
+
+	records, err := parseRecordedStat(out)
+	if err != nil {
+		t.Fatalf("parse what Git printed: %v", err)
+	}
+	for _, path := range []string{"a.txt", "b.txt", "tracked.txt"} {
+		if _, ok := records[path]; !ok {
+			t.Errorf("no record for %q in %v", path, records)
+		}
+	}
+}
+
+func TestRestoreReadsTheStatThatGitRecords(t *testing.T) {
+	dir := testRepo(t)
+	writeFile(t, dir, "a b.txt", "a\n")
+	writeFile(t, dir, "n\nl.txt", "newline\n")
+	writeFile(t, dir, "dir/c.txt", "c\n")
+	git(t, dir, "add", "-A")
+	store := newStore(t, dir)
+	out := lsFilesDebug(t, dir)
+
+	records, err := parseRecordedStat(out)
 	if err != nil {
 		t.Fatalf("parse what Git printed: %v", err)
 	}
