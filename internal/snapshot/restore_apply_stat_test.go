@@ -204,7 +204,7 @@ func stExpectRefusal(t *testing.T, store *Store) stRefusal {
 
 func (r stRefusal) check(req RestoreRequest) error {
 	r.t.Helper()
-	result, err := r.store.Restore(context.Background(), req, nil)
+	result, err := restoreWith(context.Background(), r.store, req, nil)
 	if err == nil {
 		r.t.Fatalf("restore ended in %s, want a refusal", result.Outcome)
 	}
@@ -526,7 +526,7 @@ func TestRestoreRefusesAPathRecordedWithAnOlderModificationTime(t *testing.T) {
 				changed = stChangeSecond(t, path)
 			})
 
-			result, err := store.Restore(context.Background(), req, nil)
+			result, err := restoreWith(context.Background(), store, req, nil)
 
 			if changed != second {
 				t.Fatalf("the file's change time is in second %d, T is %d", changed, second)

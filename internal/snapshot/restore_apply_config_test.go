@@ -67,7 +67,7 @@ func cfgRefusalLeavesNothing(t *testing.T, store *Store, dir string, req Restore
 	assertLockFree(t, store)
 	index, head, refs, gitDir, worktree := cfgFiles(t, dir)
 
-	result, err := store.Restore(context.Background(), req, nil)
+	result, err := restoreWith(context.Background(), store, req, nil)
 
 	if !errors.Is(err, ErrConfigChanged) || !errors.Is(err, ErrStale) || err.Error() != "repository configuration changed during the restore" {
 		t.Fatalf("restore = %+v, %v; want the configuration error", result, err)

@@ -476,7 +476,7 @@ func TestRestoreLeavesEverythingOutsideThePlanByteIdentical(t *testing.T) {
 					root := scratchRoot(t)
 					before := rsFingerprint(t, r.dir)
 
-					result, err := r.store.Restore(context.Background(), req, nil)
+					result, err := restoreWith(context.Background(), r.store, req, nil)
 
 					rsAssertNoHookRan(t, marker)
 					if c.wantErr != nil {
@@ -603,7 +603,7 @@ func TestRestoreBlocksANestedRepositoryAndLeavesItAlone(t *testing.T) {
 					root := scratchRoot(t)
 					before := rsFingerprint(t, dir)
 
-					result, err := store.Restore(context.Background(), req, nil)
+					result, err := restoreWith(context.Background(), store, req, nil)
 
 					planned := map[string]bool{}
 					for _, path := range c.planned {
@@ -725,7 +725,7 @@ func TestRestoreLocksOfTwoWorktreesDoNotBlockEachOther(t *testing.T) {
 		if result := mustRestore(t, r.store, mainReq); result.Outcome != OutcomeApplied {
 			t.Fatalf("the main restore ended in %s: %s", result.Outcome, result.Error)
 		}
-		if _, err := r.linkedStore.Restore(context.Background(), linkedReq, nil); !errors.Is(err, ErrRestoreBusy) {
+		if _, err := restoreWith(context.Background(), r.linkedStore, linkedReq, nil); !errors.Is(err, ErrRestoreBusy) {
 			t.Fatalf("the linked restore: %v, want %v", err, ErrRestoreBusy)
 		}
 		if got := lockLine(t, r.linked); got != want {
@@ -749,7 +749,7 @@ func TestRestoreLocksOfTwoWorktreesDoNotBlockEachOther(t *testing.T) {
 			} else if !errors.Is(err, ErrRestoreBusy) {
 				t.Errorf("take the main lock: %v", err)
 			}
-			inner, innerErr = r.linkedStore.Restore(context.Background(), linkedReq, nil)
+			inner, innerErr = restoreWith(context.Background(), r.linkedStore, linkedReq, nil)
 		})
 
 		outer := mustRestore(t, r.store, mainReq)
@@ -796,7 +796,7 @@ func TestRestoreRefusesTheSnapshotOfARemovedWorktreeOfTheSameName(t *testing.T) 
 				root := scratchRoot(t)
 				before := rsFingerprint(t, reused)
 
-				result, err := store.Restore(context.Background(), req, nil)
+				result, err := restoreWith(context.Background(), store, req, nil)
 
 				if !errors.Is(err, ErrNotFound) {
 					t.Fatalf("restore = %+v, %v; want %v", result, err, ErrNotFound)
@@ -848,7 +848,7 @@ func TestRestoreCaseOnlyRenameIsADeletionAndACreation(t *testing.T) {
 				root := scratchRoot(t)
 				before := rsFingerprint(t, dir)
 
-				result, err := store.Restore(context.Background(), req, nil)
+				result, err := restoreWith(context.Background(), store, req, nil)
 
 				if !ignoreCase {
 					if !errors.Is(err, ErrNotApplicable) {
@@ -916,7 +916,7 @@ func TestRestoreRefusesADirectoryThatBecameALinkToAnOutsideDirectory(t *testing.
 			swap(t, dir, outside)
 			wasOutside, wasDir, root := rsTree(t, outside), rsTree(t, dir), scratchRoot(t)
 
-			_, err := store.Restore(context.Background(), req, nil)
+			_, err := restoreWith(context.Background(), store, req, nil)
 
 			if !errors.Is(err, ErrStale) {
 				t.Fatalf("restore: %v, want %v", err, ErrStale)
@@ -935,7 +935,7 @@ func TestRestoreRefusesADirectoryThatBecameALinkToAnOutsideDirectory(t *testing.
 			})
 			wasOutside, root := rsTree(t, outside), scratchRoot(t)
 
-			result, err := store.Restore(context.Background(), req, nil)
+			result, err := restoreWith(context.Background(), store, req, nil)
 
 			if err != nil {
 				t.Fatalf("restore: %v", err)
@@ -978,7 +978,7 @@ func TestRestoreAFailingGitAfterEachStepLeavesTheRepositoryAsItWas(t *testing.T)
 				points := recordSeams(t)
 				atSeam(t, point, func() { rsTouch(t, flag) })
 
-				result, err := r.store.Restore(context.Background(), req, nil)
+				result, err := restoreWith(context.Background(), r.store, req, nil)
 
 				if rmErr := os.Remove(flag); rmErr != nil {
 					t.Fatal(rmErr)

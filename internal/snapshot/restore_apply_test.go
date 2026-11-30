@@ -82,9 +82,15 @@ func requestFor(t *testing.T, store *Store, snapID string, scope Scope) RestoreR
 	return RestoreRequest{Snapshot: snapID, Backup: backup.ID, Scope: scope, CurrentTree: plan.CurrentTree, ResultTree: plan.ResultTree}
 }
 
+func restoreWith(ctx context.Context, store *Store, req RestoreRequest, discarded func(RestoreStage, int)) (RestoreResult, error) {
+	var result RestoreResult
+	err := store.Restore(ctx, req, discarded, func(r RestoreResult) { result = r })
+	return result, err
+}
+
 func mustRestore(t *testing.T, store *Store, req RestoreRequest) RestoreResult {
 	t.Helper()
-	result, err := store.Restore(context.Background(), req, nil)
+	result, err := restoreWith(context.Background(), store, req, nil)
 	if err != nil {
 		t.Fatalf("restore: %v", err)
 	}
@@ -105,13 +111,65 @@ func assertLockFree(t *testing.T, store *Store) {
 func wantRefusal(t *testing.T, store *Store, req RestoreRequest, want error) {
 	t.Helper()
 	before := worktreeFiles(t, store.Repo())
-	result, err := store.Restore(context.Background(), req, nil)
+	result, err := restoreWith(context.Background(), store, req, nil)
 	if !errors.Is(err, want) {
 		t.Fatalf("restore = %+v, %v; want %v", result, err, want)
 	}
 	if after := worktreeFiles(t, store.Repo()); !maps.Equal(before, after) {
 		t.Fatal("a refused restore changed the working tree")
 	}
+}
+
+func TestRestoreAnswersOnceAfterItsCleanupAndNeverOnARefusal(t *testing.T) {
+	dir, store, before := restoreRepoIn(t, "sha1")
+	dirtyTheTree(t, dir)
+	req := requestFor(t, store, before.ID, WholeTree())
+	root := scratchRoot(t)
+	var answers []RestoreResult
+	answer := func(r RestoreResult) {
+		assertLockFree(t, store)
+		assertEmpty(t, root, "a restore that is answering")
+		answers = append(answers, r)
+	}
+
+	if err := store.Restore(context.Background(), req, nil, answer); err != nil {
+		t.Fatal(err)
+	}
+	if len(answers) != 1 || answers[0].Outcome != OutcomeApplied {
+		t.Fatalf("answers %+v, want one applied", answers)
+	}
+
+	answers = nil
+	if err := store.Restore(context.Background(), req, nil, answer); err != nil {
+		t.Fatal(err)
+	}
+	if len(answers) != 1 || answers[0].Outcome != OutcomeAlreadyApplied {
+		t.Fatalf("answers %+v, want one already_applied", answers)
+	}
+
+	answers = nil
+	writeFile(t, dir, "tracked.txt", "edited after the plan\n")
+	if err := store.Restore(context.Background(), req, nil, answer); !errors.Is(err, ErrStale) {
+		t.Fatalf("error = %v, want ErrStale", err)
+	}
+	if len(answers) != 0 {
+		t.Fatalf("a refused restore answered %+v", answers)
+	}
+}
+
+func TestRestoreRefusesWithoutAnAnswerFunction(t *testing.T) {
+	dir, store, before := restoreRepoIn(t, "sha1")
+	dirtyTheTree(t, dir)
+	req := requestFor(t, store, before.ID, WholeTree())
+	files := worktreeFiles(t, dir)
+
+	if err := store.Restore(context.Background(), req, nil, nil); err == nil {
+		t.Fatal("a restore with no answer function ran")
+	}
+	if !maps.Equal(files, worktreeFiles(t, dir)) {
+		t.Fatal("a refused restore changed the working tree")
+	}
+	assertLockFree(t, store)
 }
 
 func TestRestoreAppliesAWholeTreeRestore(t *testing.T) {
@@ -248,7 +306,7 @@ func TestRestoreRefusesAMalformedRequestBeforeAnyGitWork(t *testing.T) {
 	} {
 		req := good
 		edit(&req)
-		if _, err := store.Restore(context.Background(), req, nil); err == nil {
+		if _, err := restoreWith(context.Background(), store, req, nil); err == nil {
 			t.Errorf("%s: a malformed request was accepted", name)
 		}
 	}

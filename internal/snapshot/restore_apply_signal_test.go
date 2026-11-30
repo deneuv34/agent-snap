@@ -83,19 +83,27 @@ func sgRunCore(args []string) error {
 	if err != nil {
 		return err
 	}
-	result, err := store.Restore(ctx, req, func(stage RestoreStage, pgid int) {
+	var answerErr error
+	err = store.Restore(ctx, req, func(stage RestoreStage, pgid int) {
 		note(fmt.Sprintf("discarded %s %d", stage, pgid))
+	}, func(result RestoreResult) {
+		data, err := json.Marshal(result)
+		if err != nil {
+			answerErr = err
+			return
+		}
+		if hold, ok := opts["hold-answer"]; ok {
+			note("answering")
+			for deadline := time.Now().Add(sgDeadline); !sgExists(hold) && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			}
+		}
+		note("result " + string(data))
 	})
 	if err != nil {
 		note(fmt.Sprintf("error %s canceled=%v", err, errors.Is(err, context.Canceled)))
 		return nil
 	}
-	data, err := json.Marshal(result)
-	if err != nil {
-		return err
-	}
-	note("result " + string(data))
-	return nil
+	return answerErr
 }
 
 func sgPoll(t *testing.T, what string, dead <-chan struct{}, ok func() bool) {
@@ -525,6 +533,33 @@ func TestRestoreDiscardsSignalsWithTheStageAndGroupOfTheMoment(t *testing.T) {
 	f.release(t, "clean-release")
 	c.assertApplied(c.waitResult())
 	sgFinish(t, f, c, 2)
+}
+
+func TestRestoreDiscardsAStopSignalUntilTheCallerHasAnswered(t *testing.T) {
+	for _, s := range sgStopSignals {
+		t.Run(s.name, func(t *testing.T) {
+			f := sgNewFixture(t, false)
+			c := sgStartCore(t, f, nil, "hold-answer="+f.path("answer-release"))
+			c.writeGroup()
+			f.release(t, "release")
+			c.waitLine("answering")
+
+			if err := syscall.Kill(-c.pid, s.sig); err != nil {
+				t.Fatal(err)
+			}
+			got := c.waitDiscards(1)
+			if got[0].stage != StageCheck || got[0].pgid <= 0 || got[0].pgid == c.pid {
+				t.Fatalf("discarded %v, want the stage of the step-11 capture and a group of its own", got[0])
+			}
+			if !c.alive() {
+				t.Fatalf("the core ended on a %s that came after Restore handed back the result", s.name)
+			}
+
+			f.release(t, "answer-release")
+			c.assertApplied(c.waitResult())
+			sgFinish(t, f, c, 1)
+		})
+	}
 }
 
 func TestRestoreASignalBeforeTheCatchIsNotDiscarded(t *testing.T) {

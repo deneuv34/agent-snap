@@ -18,7 +18,7 @@ func TestRestoreRefusesOnWindows(t *testing.T) {
 	files := worktreeFiles(t, dir)
 	req := RestoreRequest{Snapshot: snap.ID, Backup: snap.ID, Scope: WholeTree(), CurrentTree: tree, ResultTree: tree}
 
-	_, err := store.Restore(context.Background(), req, nil)
+	err := store.Restore(context.Background(), req, nil, func(RestoreResult) { t.Fatal("a refused restore answered") })
 
 	if !errors.Is(err, ErrRestoreUnsupported) || err.Error() != "restore is not supported on Windows yet" {
 		t.Fatalf("error = %v, want restore is not supported on Windows yet", err)
@@ -28,7 +28,7 @@ func TestRestoreRefusesOnWindows(t *testing.T) {
 	}
 
 	req.Scope = Scope{}
-	if _, err := store.Restore(context.Background(), req, nil); !errors.Is(err, ErrNoScope) {
+	if err := store.Restore(context.Background(), req, nil, func(RestoreResult) {}); !errors.Is(err, ErrNoScope) {
 		t.Fatalf("an unset scope: error = %v, want ErrNoScope", err)
 	}
 }

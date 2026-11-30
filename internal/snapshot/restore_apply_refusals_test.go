@@ -176,7 +176,7 @@ func TestRestoreRefusesARequestThatDoesNotMatchItsPlan(t *testing.T) {
 		_, store, _, req := setup(t)
 		holder := holdLockInAnotherProcess(t, store.Repo())
 		wantRefusal(t, store, req, ErrRestoreBusy)
-		_, err := store.Restore(context.Background(), req, nil)
+		_, err := restoreWith(context.Background(), store, req, nil)
 		if want := fmt.Sprintf(": core %d", holder.Process.Pid); err == nil || !strings.HasSuffix(err.Error(), want) {
 			t.Fatalf("error = %v, want one that ends in %q", err, want)
 		}
@@ -258,7 +258,7 @@ func TestRestoreCancelledBeforeTheWriteWritesNothing(t *testing.T) {
 			atSeam(t, point, cancel)
 			state, files := repoState(t, dir), worktreeFiles(t, dir)
 
-			_, err := store.Restore(ctx, req, nil)
+			_, err := restoreWith(ctx, store, req, nil)
 
 			if err == nil || err.Error() != "restore cancelled before the write" || !errors.Is(err, context.Canceled) {
 				t.Fatalf("error = %v, want restore cancelled before the write", err)
@@ -284,7 +284,7 @@ func TestRestoreACancelAfterTheWriteDoesNotStopTheCheck(t *testing.T) {
 	atSeam(t, "10.signals", func() { writeFile(t, dir, "tracked.txt", "an edit that Git refuses to overwrite\n") })
 	atSeam(t, "10", cancel)
 
-	result, err := store.Restore(ctx, req, nil)
+	result, err := restoreWith(ctx, store, req, nil)
 
 	if err != nil {
 		t.Fatalf("restore: %v", err)
@@ -312,7 +312,7 @@ func TestRestoreACancelDuringTheWriteDoesNotStopIt(t *testing.T) {
 
 	done := make(chan RestoreResult, 1)
 	go func() {
-		result, err := store.Restore(ctx, req, nil)
+		result, err := restoreWith(ctx, store, req, nil)
 		if err != nil {
 			t.Errorf("restore: %v", err)
 		}

@@ -486,7 +486,7 @@ func TestRestoreACaptureFailureAfterTheWriteIsUnknownWithNoAfterTree(t *testing.
 	assertUnknown := func(t *testing.T, store *Store, req RestoreRequest, fired string, wantError string, wantPlanned int) {
 		t.Helper()
 		root := scratchRoot(t)
-		result, err := store.Restore(context.Background(), req, nil)
+		result, err := restoreWith(context.Background(), store, req, nil)
 		if err != nil {
 			t.Fatalf("a restore whose Git started returned the error %v", err)
 		}
@@ -568,7 +568,7 @@ func TestRestoreAKillOfGitPartWayLeavesATreeThatANewRestoreCompletes(t *testing.
 
 	done := make(chan RestoreResult, 1)
 	go func() {
-		result, err := store.Restore(context.Background(), req, nil)
+		result, err := restoreWith(context.Background(), store, req, nil)
 		if err != nil {
 			t.Errorf("restore: %v", err)
 		}

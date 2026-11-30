@@ -4,6 +4,7 @@ package snapshot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -34,11 +35,13 @@ var (
 
 var gitVersionPattern = regexp.MustCompile(`^git version ([0-9]+)\.([0-9]+)`)
 
-type restoreNext interface{ conclude() RestoreResult }
+type restoreNext interface {
+	conclude(answer func(RestoreResult))
+}
 
 type restoreDone struct{ result RestoreResult }
 
-func (d restoreDone) conclude() RestoreResult { return d.result }
+func (d restoreDone) conclude(answer func(RestoreResult)) { answer(d.result) }
 
 type restoreStarted struct {
 	run   *restoreRun
@@ -61,20 +64,26 @@ type restoreRun struct {
 	catch        *signalCatch
 }
 
-// Restore applies one restore plan in the eleven steps of FR-16. Every error
-// it returns means that nothing was written. Once Git started, it returns a
-// result and no error. discarded, if set, receives each stop signal that the
-// core discards from step 10 on, with the stage and the process group that the
-// lock file names. Group 0 means that the write's Git has not started. The
-// caller keeps catching stop signals until it has written the answer.
-func (s *Store) Restore(ctx context.Context, req RestoreRequest, discarded func(RestoreStage, int)) (RestoreResult, error) {
+// Restore applies one restore plan in the eleven steps of FR-16. An error means
+// that nothing was written, and answer was not called. Once Git started,
+// Restore returns no error. It calls answer with the result and ends the stop
+// signal catch only after answer returns, so the caller writes the answer
+// while every stop signal is still discarded. discarded, if set, receives each
+// stop signal that the core discards from step 10 on, with the stage and the
+// process group that the lock file names. Group 0 means that the write's Git
+// has not started.
+func (s *Store) Restore(ctx context.Context, req RestoreRequest, discarded func(RestoreStage, int), answer func(RestoreResult)) error {
+	if answer == nil {
+		return errors.New("restore: no answer function")
+	}
 	r := &restoreRun{ctx: ctx, s: s, req: req, discarded: discarded}
 	next, err := r.begin()
 	if err != nil {
 		r.abandon()
-		return RestoreResult{}, err
+		return err
 	}
-	return next.conclude(), nil
+	next.conclude(answer)
+	return nil
 }
 
 func (r *restoreRun) begin() (restoreNext, error) {
@@ -350,8 +359,9 @@ func (r *restoreRun) setIndexTime() error {
 }
 
 // No error return, so no code after the process start can answer with an error.
-func (w *restoreStarted) conclude() RestoreResult {
+func (w *restoreStarted) conclude(answer func(RestoreResult)) {
 	r := w.run
+	defer r.catch.stop()
 	ctx := context.WithoutCancel(r.ctx)
 	logRestoreFailure("write the lock line", writeLockLine(r.lock.file, lockWrite, w.write.pgid()))
 	end := w.write.wait()
@@ -364,8 +374,7 @@ func (w *restoreStarted) conclude() RestoreResult {
 	result := r.report(ctx, end, after, captureErr)
 	r.cleanup()
 	afterRestoreStep("11")
-	r.catch.stop()
-	return result
+	answer(result)
 }
 
 func (r *restoreRun) baseResult(outcome RestoreOutcome) RestoreResult {
