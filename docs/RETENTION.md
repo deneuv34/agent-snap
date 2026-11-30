@@ -238,7 +238,7 @@ The drop creates the file when it is absent. Round 3 took no lock then, so a res
 - A restore that reaches step 4 while the drop holds the lock refuses with FR-16's `-32005`.
 - A drop that reaches step 6 while a restore holds the lock refuses with exit `4`.
 
-One window stays open. A drop that runs from step 6 to its end between a restore's step 2 and its step 4 deletes a backup that the restore already looked up. That window is a few milliseconds of the restore, and the drop needs a person who typed its code. The restore can close it by looking the backup up again after step 4, which [Follow-ups](#follow-ups) carries to Phase 5 step 9.
+One window stays open. A drop that runs from step 6 to its end between a restore's step 2 and its step 4 deletes a backup that the restore already looked up. That window is a few milliseconds of the restore, and the drop needs a person who typed its code. The restore closes it by looking the snapshot and the backup up again once it holds the lock, in step 4 ([`RESTORE.md`](RESTORE.md#review-decisions)).
 
 The restore-lock probe showed the check's three states with a read-only open that created no file. It took a free lock, reported a lock that another process held, and took it once that process ended. It did not run `O_CREAT`, so creating the file is inferred from `open(2)`. FR-16's lock is specified and not built, so this check is part of landing step 8 and needs no Phase 5 code.
 
@@ -520,7 +520,6 @@ These invariants are proposed here. The coordinator adds them to AGENTS.md when 
 - A reused CLI create. `agent-snap create` in an unchanged tree returns the automatic snapshot it reused, with that snapshot's origin. The CLI could print `reused` and the origin.
 - Unchaining and selective retention. Both wait for the operator's decision under `g-retention-scope`.
 - Metrics for snapshot latency, deduplication, create failures, and restore outcomes. They wait for an operator decision.
-- A restore looks up its backup in step 2 and takes its lock in step 4. A drop that runs between them deletes a backup that the restore already looked up. Phase 5 step 9 can look the backup up again after step 4.
 
 ## Evidence
 

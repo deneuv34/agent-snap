@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The Store has a restore, `Store.Restore` (FR-16), the first code in Blink
+  that writes working-tree files. It runs the eleven steps of
+  `docs/RESTORE.md`. A restore whose write stops part way reports each planned
+  path as at its target, at its current side, or at neither, and a repeat of
+  a finished restore reports `already_applied` and writes nothing. Nothing
+  calls it yet. No `serve` method, CLI command, client method, or host tool
+  reaches it, so no release writes the working tree. It refuses on Windows. A
+  Linux CI job runs the restore tests on Git 2.30.
 - `snapshot.create` retries when another process deleted `latest` after the
   create read it, and the new snapshot's parent is then `HEAD` (FR-2, FR-6).
   Before, the create failed with `unable to resolve reference`. A `latest` that
