@@ -5,10 +5,8 @@ package snapshot
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -17,37 +15,6 @@ import (
 	"testing"
 	"time"
 )
-
-// cfgGitDirFiles walks .git itself, because gitDirFiles asks Git for
-// --path-format, which Git 2.30 lacks.
-func cfgGitDirFiles(t *testing.T, dir string) map[string]string {
-	t.Helper()
-	root := filepath.Join(dir, ".git")
-	files := map[string]string{}
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			files[filepath.ToSlash(rel)] = "directory"
-			return nil
-		}
-		content, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		files[filepath.ToSlash(rel)] = fmt.Sprintf("%d bytes %x", len(content), sha256.Sum256(content))
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return files
-}
 
 func cfgFiles(t *testing.T, dir string) (index []byte, head, refs string, gitDir, worktree map[string]string) {
 	t.Helper()
@@ -58,7 +25,7 @@ func cfgFiles(t *testing.T, dir string) (index []byte, head, refs string, gitDir
 	}
 	head = git(t, dir, "--git-dir="+gitPath, "rev-parse", "HEAD")
 	refs = git(t, dir, "--git-dir="+gitPath, "for-each-ref")
-	return index, head, refs, cfgGitDirFiles(t, dir), worktreeFiles(t, dir)
+	return index, head, refs, gitDirFiles(t, dir), worktreeFiles(t, dir)
 }
 
 func cfgRefusalLeavesNothing(t *testing.T, store *Store, dir string, req RestoreRequest) {
@@ -211,7 +178,7 @@ func TestRestoreUnderSplitIndexLeavesTheGitDirectoryUnchanged(t *testing.T) {
 			req := requestFor(t, store, before.ID, scopeOf(t, "dir"))
 			assertLockFree(t, store)
 			root := scratchRoot(t)
-			gitDir := cfgGitDirFiles(t, dir)
+			gitDir := gitDirFiles(t, dir)
 			index, err := os.ReadFile(filepath.Join(dir, ".git", "index"))
 			if err != nil {
 				t.Fatal(err)
@@ -222,7 +189,7 @@ func TestRestoreUnderSplitIndexLeavesTheGitDirectoryUnchanged(t *testing.T) {
 			if result.Outcome != OutcomeApplied || result.AfterTree != req.ResultTree {
 				t.Fatalf("outcome %s, error %q", result.Outcome, result.Error)
 			}
-			if changes := gitDirChanges(gitDir, cfgGitDirFiles(t, dir), "objects/"); len(changes) > 0 {
+			if changes := gitDirChanges(gitDir, gitDirFiles(t, dir), "objects/"); len(changes) > 0 {
 				t.Errorf("the restore changed the Git directory outside objects:\n%s", strings.Join(changes, "\n"))
 			}
 			if now, _ := filepath.Glob(pattern); len(now) != len(shared) {
