@@ -39,8 +39,6 @@ func atSeam(t *testing.T, point string, do func()) {
 	})
 }
 
-// restoreRepoIn builds a repository whose HEAD tracks files in the shapes a
-// restore changes, and records the snapshot "before" of its clean state.
 func restoreRepoIn(t *testing.T, format string) (dir string, store *Store, before Snapshot) {
 	t.Helper()
 	dir = testRepoIn(t, format)
@@ -57,8 +55,6 @@ func restoreRepoIn(t *testing.T, format string) (dir string, store *Store, befor
 	return dir, store, create(t, store, "before")
 }
 
-// dirtyTheTree edits, deletes, and adds files, so a restore to "before" has
-// every action to undo.
 func dirtyTheTree(t *testing.T, dir string) {
 	t.Helper()
 	writeFile(t, dir, "tracked.txt", "edited\n")
@@ -70,8 +66,6 @@ func dirtyTheTree(t *testing.T, dir string) {
 	writeFile(t, dir, "dir/sub/new.go", "package sub\n")
 }
 
-// requestFor plans a restore to snapID and records the backup that the plan's
-// current tree names, as a host does before it asks.
 func requestFor(t *testing.T, store *Store, snapID string, scope Scope) RestoreRequest {
 	t.Helper()
 	plan, err := store.PlanRestore(context.Background(), snapID, PlanQuery{Scope: scope})

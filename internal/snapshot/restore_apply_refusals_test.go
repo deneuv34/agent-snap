@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -39,8 +40,6 @@ func init() {
 	}
 }
 
-// holdLockInAnotherProcess starts a process that takes the worktree's restore
-// lock, and returns it once the lock is held.
 func holdLockInAnotherProcess(t *testing.T, dir string) *exec.Cmd {
 	t.Helper()
 	self, err := os.Executable()
@@ -103,6 +102,14 @@ func TestRestoreRefusesAnOldGitBeforeAnyOtherGitWork(t *testing.T) {
 
 	if got, _ := os.ReadFile(log); string(got) != "version\n" {
 		t.Fatalf("Git ran %q, want only version", got)
+	}
+}
+
+func TestRestoreWriteWaitFailureNamesItself(t *testing.T) {
+	end := (&restoreWrite{cmd: exec.Command("git", "version")}).wait()
+
+	if end.status != writeUnobserved || !strings.HasPrefix(end.errorText, "git exit status unreadable: ") {
+		t.Fatalf("end = %+v", end)
 	}
 }
 
@@ -211,6 +218,11 @@ func TestRestoreRefusesInTheOrderOfItsSteps(t *testing.T) {
 	fresh := requestFor(t, store, before.ID, WholeTree())
 	holder := holdLockInAnotherProcess(t, dir)
 	_ = holder
+	t.Run("a whole-tree result mismatch comes before a busy lock", func(t *testing.T) {
+		req := fresh
+		req.ResultTree = fresh.CurrentTree
+		wantRefusal(t, store, req, ErrResultMismatch)
+	})
 	t.Run("a backup mismatch comes before a busy lock", func(t *testing.T) {
 		req := fresh
 		req.Backup = before.ID
@@ -260,6 +272,28 @@ func TestRestoreCancelledBeforeTheWriteWritesNothing(t *testing.T) {
 			assertEmpty(t, root, "a cancelled restore")
 			assertLockFree(t, store)
 		})
+	}
+}
+
+func TestRestoreACancelAfterTheWriteDoesNotStopTheCheck(t *testing.T) {
+	dir, store, before := restoreRepoIn(t, "sha1")
+	dirtyTheTree(t, dir)
+	req := requestFor(t, store, before.ID, WholeTree())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	atSeam(t, "10.signals", func() { writeFile(t, dir, "tracked.txt", "an edit that Git refuses to overwrite\n") })
+	atSeam(t, "10", cancel)
+
+	result, err := store.Restore(ctx, req, nil)
+
+	if err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if result.Outcome != OutcomeStopped || result.AfterTree == "" || !slices.Equal(result.AtNeither, []string{"tracked.txt"}) {
+		t.Fatalf("outcome %s, after %q, at neither %v; want stopped with tracked.txt at neither", result.Outcome, result.AfterTree, result.AtNeither)
+	}
+	if !strings.HasPrefix(result.Error, "git exited with status 128") {
+		t.Fatalf("error %q", result.Error)
 	}
 }
 
