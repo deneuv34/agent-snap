@@ -43,6 +43,11 @@ that decision, with install and rollback steps.
    `update-ref` compare-and-swap transaction, keeping the snapshot chain
    linear under concurrent creates.
 
+![Sequence diagram of one OpenCode session. The plugin creates a baseline snapshot at session start, one coalesced snapshot after the agent goes idle, and reuses that snapshot on a later idle with no edits.](docs/diagrams/capture-session.png)
+
+[docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) follows one agent session through each
+feature, with a diagram for each.
+
 ## Requirements
 
 - Go 1.26+

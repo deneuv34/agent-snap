@@ -6,6 +6,10 @@ This record decides what a Blink restore does, and how Phase 4 prepares it witho
 
 A developer who wants to undo an agent's work gets a preview that names every path a restore would write or delete, and a safety snapshot of the current state before anyone is asked to confirm. A host developer gets one read-only call that is safe to give an agent, and a write call that agent tools and lifecycle hooks cannot reach. The next maintainer gets one definition of "the current state", shared by capture, the preview, and the backup.
 
+![Swimlane diagram of a restore. The shipped plan tool captures the current tree and writes nothing. The Phase 5 part, not yet released, runs agent-snap restore at a terminal, records a backup snapshot, and asks the person to type the last six hex digits of the backup ID. It then checks five values and writes working-tree files with read-tree.](diagrams/restore-flow.png)
+
+The diagram follows one restore through the plan that ships today and the Phase 5 write. [`WALKTHROUGH.md`](WALKTHROUGH.md) tells the same story for every feature.
+
 ## A restore moves the working tree between two captured trees
 
 Every restore is a move from a current tree to a result tree. Both are trees in the sense of FR-2, the state that `git add -A -- .` would place in an index seeded from `HEAD`.
