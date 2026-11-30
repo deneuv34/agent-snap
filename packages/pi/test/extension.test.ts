@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import type { SnapDiff, SnapDiffFile, SnapDiffPage, SnapLike, SnapRestorePlan, SnapRestorePlanOptions } from "@agent-snap/core"
+import { SnapRetentionReportUnsupportedError, type SnapDiff, type SnapDiffFile, type SnapDiffPage, type SnapLike, type SnapRestorePlan, type SnapRestorePlanOptions, type SnapRetentionReport } from "@agent-snap/core"
 import { discoverAndLoadExtensions, type LoadExtensionsResult } from "@earendil-works/pi-coding-agent"
 import { createAgentSnapExtension } from "../src/extension.js"
 
@@ -58,6 +58,8 @@ test("the official Pi loader loads the built extension and registers tools, hand
   assert.ok(extension.tools.has("agent_snap_get"), "missing get tool")
   assert.ok(extension.tools.has("agent_snap_diff"), "missing diff tool")
   assert.ok(extension.tools.has("agent_snap_restore_plan"), "missing restore plan tool")
+  assert.ok(extension.tools.has("agent_snap_retention_report"), "missing retention report tool")
+  assert.deepEqual([...extension.tools.keys(), ...extension.commands.keys()].filter((name) => /drop|delete|prune|remove/i.test(name)), [], "no tool or command may delete")
   assert.ok(extension.handlers.has("session_start"), "missing session_start baseline handler")
   assert.ok(extension.handlers.has("agent_settled"), "missing agent_settled handler")
   assert.ok(extension.handlers.has("session_shutdown"), "missing session_shutdown cleanup handler")
@@ -787,4 +789,203 @@ test("agent_snap_restore_plan bounds paths and offset in its schema and requires
   assert.deepEqual([offset?.type, offset?.minimum, offset?.maximum], ["integer", 0, 2147483647])
   assert.equal(current_tree?.type, "string")
   assert.deepEqual(tool.parameters.required, ["id"])
+})
+
+const retentionA = "690ea131b35b63a0"
+const retentionB = "8d5f19d9c5ed5d2f"
+const retentionDigestA = "3f1c9a0e".padEnd(64, "0")
+const retentionDigestB = "9e8d7c6b".padEnd(64, "0")
+const retentionOldest = { id: "20260301T090000.000000000Z-0a1b2c3d4e5f", created_at: "2026-03-01T09:00:00Z" }
+const retentionNewest = { id: "20261103T170000.000000000Z-5d6e7f8a9b0c", created_at: "2026-11-03T17:00:00Z" }
+
+const retentionReport: SnapRetentionReport = {
+  offset: 0,
+  totals: { namespaces: 2, refs: 815, other: 0 },
+  namespaces: [
+    { namespace: retentionA, current: true, worktree: "/home/dev/app", refs: 813, snapshots: 812, broken: 0, oldest: retentionOldest, newest: retentionNewest, latest: "commit", digest: retentionDigestA },
+    { namespace: retentionB, current: false, refs: 2, snapshots: 1, broken: 0, oldest: retentionOldest, newest: retentionOldest, latest: "commit", digest: retentionDigestB },
+  ],
+}
+const retentionPage: SnapRetentionReport = { ...retentionReport, offset: 0, next_offset: 1, namespaces: retentionReport.namespaces.slice(0, 1) }
+const retentionEmpty: SnapRetentionReport = { offset: 0, totals: { namespaces: 0, refs: 0, other: 0 }, namespaces: [] }
+const retentionPastEnd: SnapRetentionReport = { offset: 5, totals: { namespaces: 2, refs: 815, other: 0 }, namespaces: [] }
+
+const retentionNotice = "This report changed nothing. A person can drop one namespace from their own terminal with `agent-snap drop <namespace> --digest <digest>`."
+const retentionBlockA = [
+  `namespace ${retentionA} (current)`,
+  "  worktree: /home/dev/app",
+  "  refs: 813, snapshots: 812, broken: 0",
+  `  oldest: ${retentionOldest.id} ${retentionOldest.created_at}`,
+  `  newest: ${retentionNewest.id} ${retentionNewest.created_at}`,
+  "  latest: commit",
+  `  digest: ${retentionDigestA}`,
+]
+const retentionBlockB = [
+  `namespace ${retentionB}`,
+  "  worktree: none",
+  "  refs: 2, snapshots: 1, broken: 0",
+  `  oldest: ${retentionOldest.id} ${retentionOldest.created_at}`,
+  `  newest: ${retentionOldest.id} ${retentionOldest.created_at}`,
+  "  latest: commit",
+  `  digest: ${retentionDigestB}`,
+]
+const retentionLines = [
+  "Git evidence: retention report (read-only)",
+  "2 namespaces, 815 refs, 0 other refs outside any namespace.",
+  "Namespaces 1-2 of 2.",
+  "",
+  ...retentionBlockA,
+  "",
+  ...retentionBlockB,
+  "",
+  retentionNotice,
+]
+const retentionPageLines = [
+  "Git evidence: retention report (read-only)",
+  "2 namespaces, 815 refs, 0 other refs outside any namespace.",
+  "Namespaces 1-1 of 2.",
+  "",
+  ...retentionBlockA,
+  "",
+  "Namespaces from 2 on are not shown. Call agent_snap_retention_report with offset 1.",
+  "",
+  retentionNotice,
+]
+const retentionEmptyLines = [
+  "Git evidence: retention report (read-only)",
+  "0 namespaces, 0 refs, 0 other refs outside any namespace.",
+  "No snapshot namespaces.",
+  "",
+  retentionNotice,
+]
+const retentionPastEndLines = [
+  "Git evidence: retention report (read-only)",
+  "2 namespaces, 815 refs, 0 other refs outside any namespace.",
+  "No namespaces at offset 5.",
+  "",
+  retentionNotice,
+]
+
+function assertEndsWithTheLineForThePerson(text: string) {
+  const lines = text.split("\n")
+  assert.equal(lines[lines.length - 1], retentionNotice)
+  assert.equal(lines[lines.length - 2], "")
+  assert.doesNotMatch(lines.slice(0, -1).join("\n"), /\bdrop\b/i, "only the last line names the drop command")
+  assert.doesNotMatch(retentionNotice, /\b(run|execute|invoke|call)\b/i)
+}
+
+interface RetentionCall {
+  cwd: string
+  offset?: number
+  signal?: AbortSignal
+}
+
+type RetentionReportTool = {
+  parameters: { required?: string[]; properties: Record<string, { minimum?: number; maximum?: number; type?: string }> }
+  execute: (...args: unknown[]) => Promise<{ content: Array<{ text: string }>; details: { report: SnapRetentionReport } }>
+}
+
+function loadRetentionReport(result: SnapRetentionReport, failure?: Error) {
+  const reports: RetentionCall[] = []
+  const client: SnapLike = {
+    async create() {
+      throw new Error("unexpected create")
+    },
+    async list() {
+      return []
+    },
+    async get() {
+      throw new Error("unexpected get")
+    },
+    async diff() {
+      throw new Error("unexpected diff")
+    },
+    async restorePlan() {
+      throw new Error("unexpected restorePlan")
+    },
+    async retentionReport(cwd, offset, signal) {
+      reports.push({ cwd, offset, signal })
+      if (failure !== undefined) throw failure
+      return result
+    },
+    async close() {},
+  }
+  const tools = new Map<string, unknown>()
+  const commands = new Map<string, unknown>()
+  const pi = {
+    on() {},
+    registerTool: (definition: { name: string }) => tools.set(definition.name, definition),
+    registerCommand: (name: string, options: unknown) => commands.set(name, options),
+  }
+  createAgentSnapExtension({ client })(pi as never)
+  return { reports, tools, commands, tool: tools.get("agent_snap_retention_report") as RetentionReportTool }
+}
+
+async function runRetentionReport(result: SnapRetentionReport): Promise<string> {
+  const { tool } = loadRetentionReport(result)
+  const reply = await tool.execute("call-1", {}, undefined, undefined, fakeCtx("/repo"))
+  return reply.content[0]?.text ?? ""
+}
+
+test("agent_snap_retention_report renders every namespace with its fields", async () => {
+  assert.equal(await runRetentionReport(retentionReport), retentionLines.join("\n"))
+})
+
+test("agent_snap_retention_report names the offset of the next page", async () => {
+  assert.equal(await runRetentionReport(retentionPage), retentionPageLines.join("\n"))
+})
+
+test("agent_snap_retention_report reports an empty repository and an offset past the end", async () => {
+  assert.equal(await runRetentionReport(retentionEmpty), retentionEmptyLines.join("\n"))
+  assert.equal(await runRetentionReport(retentionPastEnd), retentionPastEndLines.join("\n"))
+})
+
+test("retention report tool text ends with the line for the person", async () => {
+  for (const report of [retentionReport, retentionPage, retentionEmpty, retentionPastEnd]) assertEndsWithTheLineForThePerson(await runRetentionReport(report))
+})
+
+test("agent_snap_retention_report passes cwd, offset only when given, and the signal, and returns the report as details", async () => {
+  const { tool, reports } = loadRetentionReport(retentionEmpty)
+  const signal = new AbortController().signal
+  const ctx = fakeCtx("/repo")
+  const reply = await tool.execute("call-1", {}, signal, undefined, ctx)
+  await tool.execute("call-2", { cwd: "/other", offset: 100 }, signal, undefined, ctx)
+  await tool.execute("call-3", { offset: 0 }, signal, undefined, ctx)
+  assert.deepEqual(reply.details, { report: retentionEmpty })
+  assert.deepEqual(reports, [
+    { cwd: "/repo", offset: undefined, signal },
+    { cwd: "/other", offset: 100, signal },
+    { cwd: "/repo", offset: 0, signal },
+  ])
+})
+
+test("agent_snap_retention_report forwards an aborted signal to the client", async () => {
+  const { tool, reports } = loadRetentionReport(retentionEmpty)
+  const controller = new AbortController()
+  controller.abort()
+  await tool.execute("call-1", {}, controller.signal, undefined, fakeCtx("/repo"))
+  assert.equal(reports[0]?.signal?.aborted, true)
+})
+
+test("agent_snap_retention_report shows the person why an old binary cannot report", async () => {
+  const failure = new SnapRetentionReportUnsupportedError()
+  const { tool } = loadRetentionReport(retentionEmpty, failure)
+  await assert.rejects(
+    () => tool.execute("call-1", {}, undefined, undefined, fakeCtx("/repo")),
+    (error: unknown) => error === failure && error instanceof SnapRetentionReportUnsupportedError && error.message === "the installed agent-snap cannot report retention; upgrade agent-snap",
+  )
+})
+
+test("agent_snap_retention_report bounds offset in its schema and requires nothing", () => {
+  const { tool } = loadRetentionReport(retentionEmpty)
+  const { offset, cwd } = tool.parameters.properties
+  assert.deepEqual([offset?.type, offset?.minimum, offset?.maximum], ["integer", 0, 2147483647])
+  assert.equal(cwd?.type, "string")
+  assert.equal(tool.parameters.required, undefined)
+})
+
+test("the extension registers no drop tool or command", () => {
+  const { tools, commands } = loadRetentionReport(retentionEmpty)
+  assert.ok(tools.has("agent_snap_retention_report"))
+  assert.deepEqual([...tools.keys(), ...commands.keys()].filter((name) => /drop|delete|prune|remove/i.test(name)), [])
 })

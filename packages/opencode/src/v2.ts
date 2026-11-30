@@ -1,6 +1,6 @@
 import type { Plugin } from "@opencode/plugin"
 import { SnapClient } from "@agent-snap/core"
-import { createAgentSnap, DESCRIPTIONS, DIFF_BOUNDS, RESTORE_PLAN_BOUNDS, type AgentSnap, type AgentSnapDeps } from "./snapshots.js"
+import { createAgentSnap, DESCRIPTIONS, DIFF_BOUNDS, RESTORE_PLAN_BOUNDS, RETENTION_REPORT_BOUNDS, type AgentSnap, type AgentSnapDeps } from "./snapshots.js"
 
 /** The parts of the OpenCode 2.x plugin context the adapter uses. */
 export interface AgentSnapHost {
@@ -145,6 +145,20 @@ function registerTools(editor: ToolEditor, snap: AgentSnap, cwdOf: (cwd: string 
       }
       const cwd = optionalString(input, "cwd")
       return { content: await snap.restorePlan(await cwdOf(cwd, context), args, context.signal) }
+    },
+  })
+  editor.add({
+    name: "agent_snap_retention_report",
+    description: DESCRIPTIONS.retentionReport,
+    input: objectSchema({
+      offset: { type: "integer", minimum: RETENTION_REPORT_BOUNDS.offset.min, maximum: RETENTION_REPORT_BOUNDS.offset.max, description: DESCRIPTIONS.retentionOffset },
+      cwd: cwdSchema,
+    }),
+    async execute(raw, context) {
+      const input = inputObject(raw)
+      const args = { offset: optionalInteger(input, "offset") }
+      const cwd = optionalString(input, "cwd")
+      return { content: await snap.retentionReport(await cwdOf(cwd, context), args, context.signal) }
     },
   })
 }

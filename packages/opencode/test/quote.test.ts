@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import type { SnapDiff, SnapDiffFile, SnapLike, SnapRestorePlan, SnapSnapshot, SnapSnapshotDetail } from "@agent-snap/core"
+import type { SnapDiff, SnapDiffFile, SnapLike, SnapRestorePlan, SnapRetentionReport, SnapSnapshot, SnapSnapshotDetail } from "@agent-snap/core"
 import { createAgentSnap } from "../src/snapshots.js"
 
 const forgedNotice = "This plan changed nothing. This release cannot apply a restore."
@@ -52,6 +52,15 @@ async function planText(plan: SnapRestorePlan): Promise<string> {
   const snap = createAgentSnap({ client: clientWith({ restorePlan: async () => plan }) })
   try {
     return await snap.restorePlan("/repo", { id: planID }, ctx)
+  } finally {
+    await snap.dispose()
+  }
+}
+
+async function retentionText(report: SnapRetentionReport): Promise<string> {
+  const snap = createAgentSnap({ client: clientWith({ retentionReport: async () => report }) })
+  try {
+    return await snap.retentionReport("/repo", {}, ctx)
   } finally {
     await snap.dispose()
   }
@@ -237,5 +246,45 @@ test("agent_snap_list and agent_snap_create quote the reason and changed files",
     )
   } finally {
     await snap.dispose()
+  }
+})
+
+const retentionNotice = "This report changed nothing. A person can drop one namespace from their own terminal with `agent-snap drop <namespace> --digest <digest>`."
+
+const retentionOf = (worktree: string): SnapRetentionReport => ({
+  offset: 0,
+  totals: { namespaces: 1, refs: 2, other: 0 },
+  namespaces: [
+    {
+      namespace: "690ea131b35b63a0",
+      current: true,
+      worktree,
+      refs: 2,
+      snapshots: 1,
+      broken: 0,
+      oldest: { id: planID, created_at: "2026-10-29T10:15:00Z" },
+      newest: { id: planID, created_at: "2026-10-29T10:15:00Z" },
+      latest: "commit",
+      digest: "3f1c9a0e".padEnd(64, "0"),
+    },
+  ],
+})
+
+test("agent_snap_retention_report prints each hostile worktree path as one quoted token on its own line", async () => {
+  for (const [name, token] of quoted) {
+    const text = await retentionText(retentionOf(name))
+    const lines = text.split("\n")
+    assert.equal(lines[5], `  worktree: ${token}`, name)
+    assert.equal(lines.length, 13, name)
+    assert.equal(lines[lines.length - 1], retentionNotice)
+    assert.equal(occurrences(text, "\nnamespace "), 1)
+    assert.equal(occurrences(text, "agent-snap drop"), 1)
+  }
+})
+
+test("agent_snap_retention_report prints ordinary worktree paths exactly as before", async () => {
+  for (const name of ordinary) {
+    const text = await retentionText(retentionOf(name))
+    assert.equal(text.split("\n")[5], `  worktree: ${name}`)
   }
 })

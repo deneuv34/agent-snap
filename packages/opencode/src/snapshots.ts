@@ -8,6 +8,8 @@ import {
   type SnapRestoreEntry,
   type SnapRestorePlan,
   type SnapRestorePlanOptions,
+  type SnapRetentionNamespace,
+  type SnapRetentionReport,
   type SnapSnapshot,
   type SnapSnapshotDetail,
 } from "@agent-snap/core"
@@ -22,6 +24,8 @@ export const DESCRIPTIONS = {
   diff: "Show what changed between two agent-snap snapshots as Git hunks. Read-only. Snapshot ids come from agent_snap_list. Large diffs are paged: pass the offset the output names. Cite findings by path and hunk header.",
   restorePlan:
     "Show what restoring a snapshot would change in the working tree, and what would block it. Read-only: it changes nothing, and this release cannot apply a restore. Snapshot ids come from agent_snap_list. Large plans are paged: pass the offset and current_tree the output names.",
+  retentionReport:
+    "List every snapshot namespace in the repository with its worktree, ref counts, oldest and newest snapshot, the state of latest, and a digest. Read-only: it changes nothing. Large reports are paged: pass the offset the output names.",
   reason: "Why the snapshot is being taken",
   cwd: "Repository directory; defaults to the session directory",
   limit: "Maximum number of snapshots to return",
@@ -33,6 +37,7 @@ export const DESCRIPTIONS = {
   restorePaths: "Repository paths to plan, 1 to 100; omit to plan the whole tree",
   restoreOffset: "Index of the first entry to show; use the offset the previous page named",
   currentTree: "The current_tree the previous page named; required when offset is above 0",
+  retentionOffset: "Index of the first namespace to show; use the offset the previous page named",
 } as const
 
 export const DIFF_BOUNDS = {
@@ -42,6 +47,10 @@ export const DIFF_BOUNDS = {
 
 export const RESTORE_PLAN_BOUNDS = {
   paths: { min: 1, max: 100 },
+  offset: { min: 0, max: 2147483647 },
+} as const
+
+export const RETENTION_REPORT_BOUNDS = {
   offset: { min: 0, max: 2147483647 },
 } as const
 
@@ -161,6 +170,27 @@ function formatRestorePlan(plan: SnapRestorePlan): string {
   return `${out}\nThis plan changed nothing. This release cannot apply a restore.`
 }
 
+function formatRetentionNamespace(entry: SnapRetentionNamespace): string {
+  const worktree = entry.worktree === undefined ? "none" : quoteName(entry.worktree)
+  const stamps = [entry.oldest === undefined ? "" : `  oldest: ${entry.oldest.id} ${entry.oldest.created_at}\n`, entry.newest === undefined ? "" : `  newest: ${entry.newest.id} ${entry.newest.created_at}\n`].join("")
+  return `namespace ${entry.namespace}${entry.current ? " (current)" : ""}\n  worktree: ${worktree}\n  refs: ${entry.refs}, snapshots: ${entry.snapshots}, broken: ${entry.broken}\n${stamps}  latest: ${entry.latest}\n  digest: ${entry.digest}\n`
+}
+
+function formatRetentionReport(report: SnapRetentionReport): string {
+  const { totals, namespaces, offset } = report
+  let out = `Git evidence: retention report (read-only)\n${totals.namespaces} namespaces, ${totals.refs} refs, ${totals.other} other refs outside any namespace.\n`
+  if (totals.namespaces === 0) {
+    out += "No snapshot namespaces.\n"
+  } else {
+    out += namespaces.length === 0 ? `No namespaces at offset ${offset}.\n` : `Namespaces ${offset + 1}-${offset + namespaces.length} of ${totals.namespaces}.\n`
+    if (namespaces.length > 0) out += `\n${namespaces.map(formatRetentionNamespace).join("\n")}`
+  }
+  if (report.next_offset !== undefined) {
+    out += `\nNamespaces from ${report.next_offset + 1} on are not shown. Call agent_snap_retention_report with offset ${report.next_offset}.\n`
+  }
+  return `${out}\nThis report changed nothing. A person can drop one namespace from their own terminal with \`agent-snap drop <namespace> --digest <digest>\`.`
+}
+
 function restorePlanOptions(paths: string[] | undefined, offset: number | undefined, currentTree: string | undefined): SnapRestorePlanOptions {
   const options: SnapRestorePlanOptions = {}
   if (paths !== undefined) options.paths = paths
@@ -196,6 +226,10 @@ export interface RestorePlanArgs {
   current_tree?: string
 }
 
+export interface RetentionReportArgs {
+  offset?: number
+}
+
 /** Host-neutral session lifecycle and tool operations shared by the OpenCode 1.x and 2.x adapters. */
 export interface AgentSnap {
   sessionCreated(sessionID: string, dir: string): void
@@ -207,6 +241,7 @@ export interface AgentSnap {
   get(cwd: string, id: string, signal: AbortSignal): Promise<string>
   diff(cwd: string, args: DiffArgs, signal: AbortSignal): Promise<string>
   restorePlan(cwd: string, args: RestorePlanArgs, signal: AbortSignal): Promise<string>
+  retentionReport(cwd: string, args: RetentionReportArgs, signal: AbortSignal): Promise<string>
   dispose(): Promise<void>
 }
 
@@ -311,6 +346,10 @@ export function createAgentSnap(deps: AgentSnapDeps): AgentSnap {
     async restorePlan(cwd, args, signal) {
       open()
       return formatRestorePlan(await client.restorePlan(cwd, args.id, restorePlanOptions(args.paths, args.offset, args.current_tree), signal))
+    },
+    async retentionReport(cwd, args, signal) {
+      open()
+      return formatRetentionReport(await client.retentionReport(cwd, args.offset, signal))
     },
     async dispose() {
       closing = true
