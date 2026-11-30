@@ -134,6 +134,8 @@ func dispatch(ctx context.Context, req *Request) (any, *Error) {
 		return diffSnapshots(ctx, req.Params)
 	case "snapshot.restore_plan":
 		return planRestore(ctx, req.Params)
+	case "snapshot.retention_report":
+		return reportRetention(ctx, req.Params)
 	default:
 		return nil, &Error{Code: CodeMethodNotFound, Message: "method not found"}
 	}
@@ -436,6 +438,29 @@ func planRestore(ctx context.Context, params map[string]any) (any, *Error) {
 		return nil, &Error{Code: CodeInternalError, Message: err.Error()}
 	}
 	return plan, nil
+}
+
+func reportRetention(ctx context.Context, params map[string]any) (any, *Error) {
+	if err := validateParams(params, "cwd", "offset"); err != nil {
+		return nil, err
+	}
+	cwd, rerr := requireString(params, "cwd")
+	if rerr != nil {
+		return nil, rerr
+	}
+	offset, rerr := optionalInt(params, "offset", 0, snapshot.MaxPageOffset)
+	if rerr != nil {
+		return nil, rerr
+	}
+	store, err := snapshot.New(cwd)
+	if err != nil {
+		return nil, &Error{Code: CodeInternalError, Message: err.Error()}
+	}
+	report, err := store.RetentionReport(ctx, offset)
+	if err != nil {
+		return nil, &Error{Code: CodeInternalError, Message: err.Error()}
+	}
+	return report, nil
 }
 
 func writeResponse(enc *json.Encoder, id json.RawMessage, result any, rerr *Error) error {

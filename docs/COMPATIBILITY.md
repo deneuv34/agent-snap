@@ -57,7 +57,8 @@ A 0.1.0 binary ignores an unknown request key and reads `METHOD` as `method`.
 either binary.
 
 `cwd` is required and must be a non-empty string for `snapshot.create`,
-`snapshot.list`, `snapshot.get`, `snapshot.diff`, and `snapshot.restore_plan`.
+`snapshot.list`, `snapshot.get`, `snapshot.diff`, `snapshot.restore_plan`, and
+`snapshot.retention_report`.
 
 | Method | Params | Result |
 | --- | --- | --- |
@@ -67,6 +68,7 @@ either binary.
 | `snapshot.get` | `cwd`, `id` | snapshot detail object |
 | `snapshot.diff` | `cwd`, `from`, `to`, `offset?`, `max_patch_bytes?` | diff result object |
 | `snapshot.restore_plan` | `cwd`, `id`, `paths?`, `offset?`, `current_tree?` | restore plan object |
+| `snapshot.retention_report` | `cwd`, `offset?` | retention report object |
 
 `limit` is an integer from **1 through 100**. Omitted `limit` uses the store
 default of **20**, newest first.
@@ -81,8 +83,8 @@ checked before the repository is resolved, and it resolves only inside the
 | --- | --- |
 | `-32700` | Parse error (malformed JSON or oversized line) |
 | `-32601` | Method not found |
-| `-32602` | Invalid params (unknown key, missing/blank `cwd`, bad types, bad `limit`, malformed snapshot `id`, `from`, or `to`, bad diff `offset` or `max_patch_bytes`, bad restore plan `paths`, `offset`, or `current_tree`, `offset` above 0 without `current_tree`, invalid origin value, a reason that contains a NUL byte or ends with an origin paragraph) |
-| `-32603` | Internal error (repository resolution, Git, scratch index or evidence repository, ref update, tampered snapshot ref, missing object, a diff that fails its integrity check) |
+| `-32602` | Invalid params (unknown key, missing/blank `cwd`, bad types, bad `limit`, malformed snapshot `id`, `from`, or `to`, bad diff `offset` or `max_patch_bytes`, bad restore plan `paths`, `offset`, or `current_tree`, `offset` above 0 without `current_tree`, bad retention report `offset`, invalid origin value, a reason that contains a NUL byte or ends with an origin paragraph) |
+| `-32603` | Internal error (repository resolution, Git, scratch index or evidence repository, ref update, tampered snapshot ref, missing object, a diff that fails its integrity check, a retention report read whose standard error it cannot count) |
 | `-32001` | Snapshot not found: a well-formed `id`, `from`, or `to` with no snapshot in this worktree |
 | `-32002` | Stale restore plan: `snapshot.restore_plan` got a `current_tree` that the working tree no longer captures to |
 
@@ -161,6 +163,33 @@ The new `SnapRestorePlanUnsupportedError` export is additive, and
 `instanceof SnapRpcError` still matches. `SnapLike` gains a required
 `restorePlan` method, so an outside implementation must add it. `-32002`
 reaches callers as a plain `SnapRpcError`.
+
+### Retention report object
+
+Returned by `snapshot.retention_report`. FR-17 and section 8.7 of
+[`BLINK_SPEC.md`](BLINK_SPEC.md) define every field and rule.
+
+| Field | Type | When present |
+| --- | --- | --- |
+| `offset` | integer | always |
+| `next_offset` | integer, greater than `offset` | when more namespaces follow the page |
+| `totals` | `{namespaces, refs, other}` over the whole report | always |
+| `namespaces` | array of at most 100 namespace entries | always (may be empty) |
+
+Each namespace entry has `namespace` (16 lowercase hex digits), `current`,
+`refs`, `snapshots`, `broken`, `latest` (`commit`, `not_commit`,
+`missing_object`, `symbolic`, `broken`, `missing`), and `digest` (64 lowercase
+hex digits). It adds `worktree` when a current worktree maps to the namespace
+and the report could read its path. It adds `oldest` and `newest`, each
+`{id, created_at}`, when `snapshots` is greater than 0.
+
+A page lists namespaces from `offset`, default 0, in increasing namespace
+order. The report covers every namespace in the repository, not only the one
+of `cwd`. It reads no commit message and writes nothing. No JSONL method
+deletes a ref.
+
+Mixed versions: a binary without `snapshot.retention_report` answers `-32601`.
+`SnapClient` calls it. The CLI and the host tools do not call it yet.
 
 ### Snapshot origin
 

@@ -111,6 +111,7 @@ Methods:
 | `snapshot.get`   | `cwd`, `id`                   | snapshot detail object                   |
 | `snapshot.diff`  | `cwd`, `from`, `to`, `offset?`, `max_patch_bytes?` | one diff page            |
 | `snapshot.restore_plan` | `cwd`, `id`, `paths?`, `offset?`, `current_tree?` | one restore plan page |
+| `snapshot.retention_report` | `cwd`, `offset?` | one retention report page |
 
 Error codes: `-32700` parse error, `-32601` method not found,
 `-32602` invalid params, `-32603` internal error, `-32001` snapshot not found,
@@ -142,6 +143,14 @@ The CLI exposes the same plan as
 `--path` may repeat, and with none the plan covers the whole tree. The command
 exits `0` when it prints a plan, including one that is not applicable, and `1`
 on any error, including a stale `--current-tree`.
+
+`snapshot.retention_report` lists every snapshot namespace in the repository,
+at most 100 per page, and changes nothing. Each namespace has its ref and
+snapshot counts, its oldest and newest identifiers, the state of `latest`, the
+worktree that maps to it, and a digest of its refs. `next_offset` names the
+next page. No JSONL method deletes a ref. The CLI and the host tools do not call
+this method yet. `SnapClient` calls it, as described below. See FR-17 in
+[`docs/BLINK_SPEC.md`](docs/BLINK_SPEC.md).
 
 `client.restorePlan(cwd, id, { paths?, offset?, currentTree? }, signal?)`
 returns the validated restore plan (section 8.5). It rejects with

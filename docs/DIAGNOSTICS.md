@@ -6,10 +6,11 @@ secrets, or full file listings.
 
 ## What is safe to record
 
-- Operation (`create`, `list`, `diff`, `restore-plan`, `ping`, `close`, teardown)
+- Operation (`create`, `list`, `diff`, `restore-plan`, `retention-report`, `ping`, `close`, teardown)
 - JSON-RPC error code and the error message returned by the core
 - Repository *existence* / "not a git repository", never file bodies
 - Snapshot id, commit id, reason string, `reused`, origin `source` and `host`
+- A retention report's namespaces, counts, digests, and worktree paths
 - Process id, process-group id, `taskkill` exit status, timeout duration
 - Host event name (`session.created`, `agent_settled`, …)
 - Binary path (`AGENT_SNAP_BIN`) and protocol version
@@ -52,12 +53,14 @@ the stderr was longer, it starts with
 | `object directory … cannot be written to an alternates file` | The repository's object directory path contains a line break | Move the repository to a path without line breaks. |
 | `git diff-tree: …` naming a bad or missing object | A snapshot tree names an object the repository no longer has, for example in a partial clone | Diff never fetches. Check the object with `GIT_NO_LAZY_FETCH=1 git cat-file -e <oid>`. |
 | `diff summary …`, `diff patch …`, `diff hunk …`, `malformed raw diff record`, `malformed numstat record`, or `… but numstat reports …` | Git's diff output failed the integrity check | Record the Git version and the message. Do not attach the patch. |
+| `git for-each-ref …: standard error is longer than 4194304 bytes` from `snapshot.retention_report` | Git printed more than about 40,000 warnings about refs under `refs/agent-snapshots/` that it cannot read. The report fails, because it never counts from a cut text. | Run `git for-each-ref refs/agent-snapshots/ 2>&1 >/dev/null \| head` to see which refs. Each one's file holds no object ID, or Git rejects its name. The report changed nothing. |
+| `git for-each-ref …: unexpected standard error …` from `snapshot.retention_report` | Git printed a line that is neither of the two broken-ref warnings for a ref under `refs/agent-snapshots/`. A Git that words those warnings differently fails here. | Record the Git version and the message. The report changed nothing. |
 | JSON-RPC `-32602` | Unknown key in `params`, a request key other than `id`, `method`, and `params` (`unknown request key: <key>`), missing `cwd`, bad `limit`, malformed snapshot `id`, `from`, or `to`, `offset` outside 0 through 2147483647, bad restore plan `paths` or `current_tree`, `offset` above 0 without `current_tree`, `max_patch_bytes` outside 1024 through 1048576, invalid `source`/`host`, a reason with a NUL byte or ending in `Agent-Snap-` lines | Fix the request. The server does not coerce types. |
 | Log: `agent-snap binary does not accept snapshot origin; creating snapshots without source and host` | The binary is 0.1.0 and the plugin is newer | Snapshots still work. Upgrade the binary to record origin. |
 | `agent-snap binary does not accept snapshot origin; refusing to send it a reason that ends like an origin paragraph` | 0.1.0 binary, and a reason containing `\n\nAgent-Snap-` | Upgrade the binary, or use a different reason. |
 | JSON-RPC `-32001` | The `snapshot.get` or `snapshot.restore_plan` id, or either `snapshot.diff` side, does not exist in this worktree. Diff checks `from` first. | Take ids from `snapshot.list` for the same `cwd`. Ids from another worktree do not resolve. |
 | JSON-RPC `-32002` | A `snapshot.restore_plan` request carried a `current_tree` that the working tree no longer captures to | The working tree changed between pages. Request the first page again without `current_tree` and use the new value. The method only plans and changes nothing. |
-| JSON-RPC `-32601` | Unknown method, or `snapshot.diff` or `snapshot.restore_plan` sent to a binary that predates it | Only `ping`, `snapshot.create`, `snapshot.list`, `snapshot.get`, `snapshot.diff`, `snapshot.restore_plan` exist. Upgrade the binary if the diff tool gets `-32601`. `SnapClient`, the CLI, and `agent_snap_restore_plan` call `snapshot.restore_plan`. |
+| JSON-RPC `-32601` | Unknown method, or `snapshot.diff`, `snapshot.restore_plan`, or `snapshot.retention_report` sent to a binary that predates it | Only `ping`, `snapshot.create`, `snapshot.list`, `snapshot.get`, `snapshot.diff`, `snapshot.restore_plan`, `snapshot.retention_report` exist. No method deletes a ref. Upgrade the binary if the diff tool gets `-32601`. `SnapClient`, the CLI, and `agent_snap_restore_plan` call `snapshot.restore_plan`. |
 | `SnapProtocolError` | Child wrote a non-conforming line | Treat as a transport bug. Discard the payload; do not forward it to the host. |
 | `SnapProtocolError` beginning `snapshot.restore_plan result` | The binary and the client disagree about the restore plan | Report it as a bug with the Git and `agent-snap` versions. Do not attach the plan. |
 | `SnapProtocolError` beginning `snapshot.retention_report result` | The binary and the client disagree about the retention report | Report it as a bug with the Git and `agent-snap` versions. |

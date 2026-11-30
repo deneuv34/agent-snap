@@ -207,12 +207,13 @@ The executable is `agent-snap`. Blink is the product name in documentation and p
 - The server MUST continue to process later requests after a request-level parse, validation, or operation error.
 - The maximum input line size is 4 MiB.
 - An error message that carries Git's standard error keeps only its last 8 KiB. When Git printed more, the kept text starts with `[<n> earlier bytes of standard error omitted]`.
-- Supported methods are `ping`, `snapshot.create`, `snapshot.list`, `snapshot.get`, `snapshot.diff`, and `snapshot.restore_plan`.
+- Supported methods are `ping`, `snapshot.create`, `snapshot.list`, `snapshot.get`, `snapshot.diff`, `snapshot.restore_plan`, and `snapshot.retention_report`.
+- No method deletes a snapshot ref (FR-18). A test in `internal/protocol` fails when the dispatcher gains a method, or the package uses a Store method, that its two closed lists do not hold.
 - Unknown methods return code `-32601`.
 - Malformed JSON returns `-32700`; invalid parameters return `-32602`; internal operation failures return `-32603`; a well-formed snapshot identifier with no snapshot in the worktree namespace returns `-32001`, for `snapshot.get`, for either side of `snapshot.diff`, and for the `id` of `snapshot.restore_plan`.
 - A `snapshot.restore_plan` request whose `current_tree` the working tree no longer captures to returns `-32002` (FR-15).
 - A request holds only the keys `id`, `method`, and `params`, compared exactly, so `METHOD` is an unknown key. Any other key MUST return `-32602` with the message `unknown request key: <key>`. The response carries the request's `id` when the request has that key. When several keys are unknown, the message names the first in byte order. The server checks the keys before it looks up the method. The method does not run, and an unknown key beside an unknown method returns `-32602`.
-- Parameter validation MUST reject unknown keys, missing `cwd`, blank `cwd`, malformed types, invalid list limits, malformed snapshot identifiers, invalid origin values, reasons that end with an origin paragraph (FR-13), a diff `offset` or `max_patch_bytes` outside its range (FR-14), and restore plan `paths`, `offset`, and `current_tree` values that break FR-15. The server rejects every invalid `paths` value, and never reads one as a plan of the whole tree.
+- Parameter validation MUST reject unknown keys, missing `cwd`, blank `cwd`, malformed types, invalid list limits, malformed snapshot identifiers, invalid origin values, reasons that end with an origin paragraph (FR-13), a diff `offset` or `max_patch_bytes` outside its range (FR-14), restore plan `paths`, `offset`, and `current_tree` values that break FR-15, and a retention report `offset` outside its range (FR-17). The server rejects every invalid `paths` value, and never reads one as a plan of the whole tree.
 
 ### FR-10: TypeScript client
 
@@ -639,7 +640,7 @@ Errors:
 
 ### FR-17: Retention report
 
-**Status:** Specified, not built. Nothing in this release dispatches `snapshot.retention_report`. [`RETENTION.md`](RETENTION.md) records the design, its evidence, and the order of the pull requests that build it. Each of those pull requests adds its layer to FR-8 through FR-11 and section 7.1.
+**Status:** The Store, the protocol, and the TypeScript client are built. The CLI and the host tools are not. [`RETENTION.md`](RETENTION.md) records the design, its evidence, and the order of the pull requests that build it. Each of those pull requests adds its layer to FR-8 through FR-11 and section 7.1.
 
 A retention report lists every snapshot namespace in the repository. It is read-only. Blink never deletes a snapshot ref on its own, and no create, list, host event, or timer deletes one.
 
@@ -782,7 +783,7 @@ Pi extension ────┘                                                │
 | --- | --- |
 | `cmd/agent-snap` | User-facing CLI and process entrypoint. |
 | `internal/protocol` | Strict JSONL request parsing, parameter validation, dispatch, and JSON-RPC-style errors. |
-| `internal/snapshot` | Repository discovery, scratch-index snapshot construction, hidden-ref persistence, deduplication, listing, lookup, diff, and restore plans. |
+| `internal/snapshot` | Repository discovery, scratch-index snapshot construction, hidden-ref persistence, deduplication, listing, lookup, diff, restore plans, and retention reports. |
 | `packages/core` | Typed Node client, response validation, process lifecycle management, cancellation, and teardown. |
 | `packages/opencode` | OpenCode lifecycle integration and manual tools. |
 | `packages/pi` | Pi lifecycle integration, manual tools, and commands. |
