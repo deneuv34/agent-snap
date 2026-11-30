@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Where Blink snapshots live · Git graph</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;   /* white-smoke */
+      --color-ink:     #2d3142;   /* jet-black */
+      --color-muted:   #4f5d75;   /* blue-slate */
+      --color-accent:  #bf4520;   /* burnt-tangerine */
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif KR', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+    /* The SVG holds its readable width (min-width == the viewBox width, so the
+       type ramp is never silently scaled down). This wrapper lets a narrow
+       screen scroll the diagram instead of the whole page. */
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 960px; display: block; }
+    /* Paper has no scrollbar, so the local scroller would clip instead of
+       scroll. Let the diagram scale down to the sheet: smaller but whole
+       beats sharp but cut off. Must come after the svg rule above - a media
+       query adds no specificity, so a later plain rule would win. */
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Git graph · Blink storage</p>
+    <h1>Where snapshots live, and how list and get read them</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 960 640" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="snapshot-timeline-title snapshot-timeline-desc">
+        <title id="snapshot-timeline-title">Where Blink snapshots live, and how list and get read them</title>
+        <desc id="snapshot-timeline-desc">In shop-api, branch main and HEAD stay put while three snapshots chain under refs/agent-snapshots for that worktree, the first with HEAD as parent and each later one with the previous latest as parent; the linked worktree ../shop-api-hotfix keeps its own namespace and chain; agent-snap list returns the shop-api chain newest first and agent-snap get reports parent_id only when the parent is a snapshot of the same worktree.</desc>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <text x="288" y="56" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" font-style="italic" letter-spacing="0.12em">time →</text>
+
+        <g aria-hidden="true" stroke="#4f5d75" stroke-width="1.5" fill="none" stroke-linecap="round">
+          <line data-lane="main" data-y="128" x1="288" y1="128" x2="384" y2="128"/>
+          <line data-lane="refs/agent-snapshots/&lt;A&gt;/" data-y="264" x1="480" y1="264" x2="864" y2="264"/>
+          <line data-lane="refs/agent-snapshots/&lt;B&gt;/" data-y="400" x1="576" y1="400" x2="768" y2="400"/>
+        </g>
+
+        <g fill="none" stroke="#4f5d75" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <path data-from="c0" data-to="h" d="M 288,128 H 384"/>
+          <path data-from="h" data-to="s1" d="M 384,128 V 264 H 480"/>
+          <path data-from="s1" data-to="s2" d="M 480,264 H 672"/>
+          <path data-from="s2" data-to="s3" d="M 672,264 H 864"/>
+          <path data-from="c0" data-to="x1" d="M 288,128 V 400 H 576"/>
+          <path data-from="x1" data-to="x2" d="M 576,400 H 768"/>
+        </g>
+
+        <!-- arrow labels -->
+        <rect x="392" y="188" width="76" height="12" rx="2" fill="#f5f5f5"/>
+          <text x="430" y="197" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PARENT: HEAD</text>
+        <rect x="296" y="324" width="76" height="12" rx="2" fill="#f5f5f5"/>
+          <text x="334" y="333" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PARENT: HEAD</text>
+        <rect x="532" y="244" width="88" height="12" rx="2" fill="#f5f5f5"/>
+          <text x="576" y="253" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PARENT: LATEST</text>
+        <rect x="724" y="244" width="88" height="12" rx="2" fill="#f5f5f5"/>
+          <text x="768" y="253" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PARENT: LATEST</text>
+
+        <g>
+          <circle data-commit="c0" data-lane="main" data-column="0" cx="288" cy="128" r="8" fill="#2d3142"/>
+          <circle data-commit="h" data-lane="main" data-column="1" cx="384" cy="128" r="8" fill="#2d3142"/>
+          <circle data-commit="s1" data-lane="refs/agent-snapshots/&lt;A&gt;/" data-column="2" cx="480" cy="264" r="8" fill="#2d3142"/>
+          <circle data-commit="s2" data-lane="refs/agent-snapshots/&lt;A&gt;/" data-column="4" cx="672" cy="264" r="8" fill="#2d3142"/>
+          <circle data-commit="s3" data-lane="refs/agent-snapshots/&lt;A&gt;/" data-column="6" cx="864" cy="264" r="8" fill="#bf4520"/>
+          <circle data-commit="x1" data-lane="refs/agent-snapshots/&lt;B&gt;/" data-column="3" cx="576" cy="400" r="8" fill="#2d3142"/>
+          <circle data-commit="x2" data-lane="refs/agent-snapshots/&lt;B&gt;/" data-column="5" cx="768" cy="400" r="8" fill="#2d3142"/>
+        </g>
+
+        <!-- lane labels -->
+        <text data-lane="main" x="40" y="132" fill="#2d3142" font-size="11" font-family="'Geist Mono', ui-monospace, monospace" font-weight="600">main</text>
+        <text x="40" y="150" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">shop-api worktree, your branch</text>
+        <text data-lane="refs/agent-snapshots/&lt;A&gt;/" x="40" y="268" fill="#2d3142" font-size="11" font-family="'Geist Mono', ui-monospace, monospace" font-weight="600">refs/agent-snapshots/&lt;A&gt;/</text>
+        <text x="40" y="286" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">items/&lt;snapshot-id&gt; · latest</text>
+        <text x="40" y="300" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">&lt;A&gt; from shop-api/.git</text>
+        <text data-lane="refs/agent-snapshots/&lt;B&gt;/" x="40" y="404" fill="#2d3142" font-size="11" font-family="'Geist Mono', ui-monospace, monospace" font-weight="600">refs/agent-snapshots/&lt;B&gt;/</text>
+        <text x="40" y="422" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">linked worktree ../shop-api-hotfix</text>
+        <text x="40" y="436" fill="#5a6580" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">&lt;B&gt; from .git/worktrees/shop-api-hotfix</text>
+
+        <!-- HEAD note -->
+        <text x="408" y="132" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">HEAD and main never move. Snapshots are commits on no branch.</text>
+
+        <!-- snapshot labels -->
+        <text x="480" y="292" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">S1 · 3f9a1c2b7d04</text>
+        <text x="480" y="306" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">session-start</text>
+        <text x="672" y="292" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">S2 · 8b20e6d41a97</text>
+        <text x="672" y="306" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">session-idle</text>
+        <text x="864" y="292" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">S3 · cli</text>
+        <text x="864" y="306" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">"before refactor"</text>
+
+        <!-- refs -->
+        <rect x="244" y="80" width="88" height="22" rx="3" fill="#f5f5f5" stroke="#2d3142" stroke-width="1"/>
+          <text data-tag="hotfix HEAD" data-commit="c0" x="288" y="95" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace" font-weight="600" text-anchor="middle">hotfix HEAD</text>
+        <rect x="364" y="80" width="40" height="22" rx="3" fill="#f5f5f5" stroke="#2d3142" stroke-width="1"/>
+          <text data-tag="HEAD" data-commit="h" x="384" y="95" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace" font-weight="600" text-anchor="middle">HEAD</text>
+        <rect x="836" y="216" width="56" height="22" rx="3" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+          <text data-tag="latest" data-commit="s3" x="864" y="231" fill="#bf4520" font-size="10" font-family="'Geist Mono', ui-monospace, monospace" font-weight="600" text-anchor="middle">latest</text>
+        <rect x="740" y="352" width="56" height="22" rx="3" fill="#f5f5f5" stroke="#2d3142" stroke-width="1"/>
+          <text data-tag="latest" data-commit="x2" x="768" y="367" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace" font-weight="600" text-anchor="middle">latest</text>
+
+        <!-- reads -->
+        <text x="40" y="480" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" font-weight="500" letter-spacing="0.18em">READ BY agent-snap --cwd shop-api</text>
+        <text x="40" y="504" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" font-weight="600">agent-snap list</text>
+        <text x="232" y="504" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">S3, S2, S1, newest first by ID, from &lt;A&gt;/items/ only. A &lt;B&gt; ID is not listed, and get says not found.</text>
+        <text x="40" y="524" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" font-weight="600">agent-snap get …-8b20e6d41a97</text>
+        <text x="232" y="524" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">parent_id …-3f9a1c2b7d04: the parent S1 is a snapshot of the same worktree.</text>
+        <text x="40" y="544" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" font-weight="600">agent-snap get …-3f9a1c2b7d04</text>
+        <text x="232" y="544" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif">parent is the HEAD commit and there is no parent_id, because HEAD is not a snapshot.</text>
+
+        <!-- legend -->
+        <line x1="40" y1="572" x2="920" y2="572" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="40" y="592" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+        <circle cx="52" cy="612" r="6" fill="#2d3142"/>
+        <text x="64" y="616" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Commit</text>
+        <circle cx="132" cy="612" r="6" fill="#bf4520"/>
+        <text x="144" y="616" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Newest snapshot of shop-api</text>
+        <rect x="280" y="604" width="44" height="16" rx="2" fill="#f5f5f5" stroke="#2d3142"/>
+        <text x="332" y="616" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Ref</text>
+        <text x="380" y="616" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif" font-style="italic">&lt;A&gt;, &lt;B&gt;: first 16 hex of sha256 of the worktree Git directory. Columns are time.</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>
