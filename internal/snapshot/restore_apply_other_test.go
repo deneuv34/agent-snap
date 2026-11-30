@@ -6,10 +6,15 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"runtime"
 	"testing"
 )
 
-func TestRestoreRefusesOnWindows(t *testing.T) {
+func TestRestoreRefusesOnASystemWithoutIt(t *testing.T) {
+	want := "restore is not supported on " + runtime.GOOS
+	if runtime.GOOS == "windows" {
+		want = "restore is not supported on Windows yet"
+	}
 	dir := testRepo(t)
 	store := newStore(t, dir)
 	snap := create(t, store, "before")
@@ -20,8 +25,8 @@ func TestRestoreRefusesOnWindows(t *testing.T) {
 
 	err := store.Restore(context.Background(), req, nil, func(RestoreResult) { t.Fatal("a refused restore answered") })
 
-	if !errors.Is(err, ErrRestoreUnsupported) || err.Error() != "restore is not supported on Windows yet" {
-		t.Fatalf("error = %v, want restore is not supported on Windows yet", err)
+	if !errors.Is(err, ErrRestoreUnsupported) || err.Error() != want {
+		t.Fatalf("error = %v, want %s", err, want)
 	}
 	if !maps.Equal(files, worktreeFiles(t, dir)) {
 		t.Fatal("a refused restore changed the working tree")

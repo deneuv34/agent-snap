@@ -3,6 +3,7 @@ package snapshot
 import (
 	"errors"
 	"fmt"
+	"runtime"
 )
 
 // A refusal before the write is an error, never an outcome.
@@ -70,12 +71,20 @@ var (
 	ErrResultMismatch     = errors.New("restore plan does not match result_tree")
 	ErrGitTooOld          = errors.New("restore needs git 2.30 or later")
 	ErrOneFileSystem      = errors.New("restore needs the git directory and the restored files on one file system")
-	ErrRestoreUnsupported = errors.New("restore is not supported on Windows yet")
+	ErrRestoreUnsupported = errors.New(unsupportedRestoreText(runtime.GOOS))
 
 	// Both answer -32002, as ErrStale does, and say which check refused.
 	ErrPlannedFileChanged error = staleError("a planned file changed during the restore")
 	ErrConfigChanged      error = staleError("repository configuration changed during the restore")
 )
+
+// FR-16 fixes the Windows text, which a client acts on.
+func unsupportedRestoreText(goos string) string {
+	if goos == "windows" {
+		return "restore is not supported on Windows yet"
+	}
+	return "restore is not supported on " + goos
+}
 
 type staleError string
 
