@@ -183,8 +183,6 @@ func (c capture) listings(ctx context.Context, snapTree string) (cur, tgt listin
 	return cur, tgt, nil
 }
 
-// resultTreeOf recomputes the tree that a restore of snapTree within scope
-// leaves, from the tree the capture holds.
 func (c capture) resultTreeOf(ctx context.Context, scope Scope, snapTree string, newHash func() hash.Hash) (string, error) {
 	if scope.whole() {
 		return snapTree, nil

@@ -16,15 +16,13 @@ import (
 	"syscall"
 )
 
-// Tests in this package replace these variables. Nothing else reaches them,
-// and no environment variable does.
+// Tests replace these variables. No environment variable reaches them.
 var (
 	// afterRestoreStep runs after each step with its number, and at 8.plan,
 	// 10.indextime, and 10.signals inside steps 8 and 10. Point 10 comes after
 	// the write's Git exited, and point 11 after the cleanup.
 	afterRestoreStep = func(string) {}
 
-	// recordedStat parses what ls-files --debug -z printed for the step-5 index.
 	recordedStat = parseRecordedStat
 
 	chtimesFile = os.Chtimes
@@ -63,13 +61,12 @@ type restoreRun struct {
 	catch        *signalCatch
 }
 
-// Restore applies one restore plan to the working tree, in the eleven steps of
-// FR-16. Every error it returns means that the request wrote nothing. Once Git
-// started, it returns a result and no error. discarded is called, if set, each
-// time the core discards a stop signal from step 10 on, with the stage and the
-// process group that the lock file names. Group 0 means that the write's Git
-// has not started. The stop signals stay caught until Restore returns, and the
-// caller keeps catching them until it has written the answer.
+// Restore applies one restore plan in the eleven steps of FR-16. Every error
+// it returns means that nothing was written. Once Git started, it returns a
+// result and no error. discarded, if set, receives each stop signal that the
+// core discards from step 10 on, with the stage and the process group that the
+// lock file names. Group 0 means that the write's Git has not started. The
+// caller keeps catching stop signals until it has written the answer.
 func (s *Store) Restore(ctx context.Context, req RestoreRequest, discarded func(RestoreStage, int)) (RestoreResult, error) {
 	r := &restoreRun{ctx: ctx, s: s, req: req, discarded: discarded}
 	next, err := r.begin()
@@ -80,8 +77,6 @@ func (s *Store) Restore(ctx context.Context, req RestoreRequest, discarded func(
 	return next.conclude(), nil
 }
 
-// begin runs steps 1 to 10 up to the start of the write's Git. It returns an
-// error, a finished result, or a started write, and nothing else.
 func (r *restoreRun) begin() (restoreNext, error) {
 	for _, s := range []struct {
 		point string
@@ -129,8 +124,8 @@ func (r *restoreRun) step(point string, run func() error) error {
 	return r.refusal(nil)
 }
 
-// refusal reads a cancel as the cause of a failure, because a cancelled Git
-// command fails with whatever its own error says.
+// A cancelled Git command fails with its own error, so a cancel is read as the
+// cause of the failure.
 func (r *restoreRun) refusal(err error) error {
 	if ctxErr := r.ctx.Err(); ctxErr != nil {
 		return cancelledError{ctxErr}
@@ -188,9 +183,8 @@ func (r *restoreRun) matchBackup() error {
 	return nil
 }
 
-// takeLock looks both snapshots up again once it holds the lock. A drop takes
-// the same lock, so one that ran between step 2 and here would have deleted
-// the backup after its lookup, and none can run after this one.
+// Both snapshots are looked up again under the lock. A drop that ran between
+// step 2 and here would have deleted the backup.
 func (r *restoreRun) takeLock() error {
 	lock, err := r.s.lockRestore()
 	if err != nil {
@@ -257,9 +251,8 @@ func (r *restoreRun) recompute() error {
 	return r.checkRecordedStat()
 }
 
-// checkRecordedStat judges each planned path on the stat that the step-5
-// capture recorded, never on the disk. That recorded stat is what Git trusts
-// when it checks the path before the write.
+// The step-5 capture recorded the stat that Git trusts when it checks a path
+// before the write, so each planned path is judged on it and not on the disk.
 func (r *restoreRun) checkRecordedStat() error {
 	out, err := r.git.listRecordedStat(r.ctx)
 	if err != nil {
@@ -305,8 +298,8 @@ func (r *restoreRun) writeResultTree() error {
 	return nil
 }
 
-// startWrite is step 10 up to the process start. Everything in it that can
-// fail or wait runs before the signal catch, so a signal still cancels it.
+// Everything that can fail or wait runs before the signal catch, so a signal
+// still cancels it.
 func (r *restoreRun) startWrite() (restoreNext, error) {
 	config, err := r.git.readConfig(r.ctx)
 	if err = r.refusal(err); err != nil {
@@ -334,9 +327,9 @@ func (r *restoreRun) startWrite() (restoreNext, error) {
 	return &restoreStarted{run: r, write: write}, nil
 }
 
-// setIndexTime makes Git compare the content of exactly the entries that
-// changed in T's second or later. Any other time would let Git trust stale
-// stat data or compare every planned path before it writes the first.
+// Git compares content only for entries changed in T's second or later. Any
+// other time lets Git trust stale stat data or compare every planned path
+// before it writes the first.
 func (r *restoreRun) setIndexTime() error {
 	t := r.lock.lockTime
 	if t.Unix() <= 0 {
@@ -356,8 +349,7 @@ func (r *restoreRun) setIndexTime() error {
 	return nil
 }
 
-// conclude is the rest of step 10 and step 11. It has no error return, so no
-// code after the process start can answer with an error.
+// No error return, so no code after the process start can answer with an error.
 func (w *restoreStarted) conclude() RestoreResult {
 	r := w.run
 	ctx := context.WithoutCancel(r.ctx)
@@ -391,8 +383,6 @@ func (r *restoreRun) baseResult(outcome RestoreOutcome) RestoreResult {
 	}
 }
 
-// report names where the capture after the write holds each path, and claims
-// nothing about what Git tried.
 func (r *restoreRun) report(ctx context.Context, end writeEnd, after string, captureErr error) RestoreResult {
 	result := r.baseResult(decideOutcome(end.status, captureErr, after, r.req.ResultTree))
 	result.Error = end.errorText
@@ -484,8 +474,8 @@ func (r *restoreRun) abandon() {
 	r.cleanup()
 }
 
-// cleanup never changes what Restore answers. A failure goes to the core's
-// standard error, with no file content.
+// A cleanup failure goes to the core's standard error, with no file content,
+// and never changes the answer.
 func (r *restoreRun) cleanup() {
 	if r.dir != "" {
 		logRestoreFailure("remove the scratch directory", removeScratch(r.dir))
@@ -503,9 +493,8 @@ func logRestoreFailure(operation string, err error) {
 	}
 }
 
-// signalCatch catches the four stop signals and discards them. Go's default
-// action for each would end the core, and an ignored signal would stay
-// ignored in the processes the core starts.
+// Go's default action for a stop signal would end the core, and an ignored
+// signal would stay ignored in the processes the core starts.
 type signalCatch struct {
 	signals chan os.Signal
 	done    chan struct{}
