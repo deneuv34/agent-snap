@@ -71,7 +71,7 @@ jobs:
       - name: the floor Git is the one the tests run
         run: git --version | grep -q "^git version 2\.30\."
       - name: restore suite
-        run: go test ./internal/snapshot/ -run '^(TestRestore|TestPlan|TestCheckGitVersion)' -count=1
+        run: go test ./internal/snapshot/ -run '^(TestRestore|TestPlan|TestCheckGitVersion|TestTreeIDMatchesGitWriteTree|TestUnsafePathMatchesGitOracle|TestCreateAndPlanNeverTakeTheRestoreSettings)' -count=1 -timeout 20m
 
   bun:
     name: TypeScript adapters on Bun (${{ matrix.os }})
