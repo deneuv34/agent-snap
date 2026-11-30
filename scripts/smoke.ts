@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { SnapClient, type SnapDiff, type SnapRestorePlan, type SnapSnapshot, type SnapSnapshotDetail } from "@agent-snap/core"
+import { SnapClient, type SnapDiff, type SnapRestorePlan, type SnapRetentionReport, type SnapSnapshot, type SnapSnapshotDetail } from "@agent-snap/core"
 
 const bin = process.env.AGENT_SNAP_BIN?.trim() ?? "agent-snap"
 
@@ -182,6 +182,16 @@ async function runChecks(dir: string): Promise<void> {
   if (jsonlMissing.error?.code !== -32001) fail(`a restore plan of an unknown id must answer -32001: ${planLines[2]}`)
   const jsonlStale = JSON.parse(planLines[3] ?? "{}") as { error?: { code?: number } }
   if (jsonlStale.error?.code !== -32002) fail(`a restore plan with a stale current tree must answer -32002: ${planLines[3]}`)
+
+  const retention = runJson(["retention-report", "--cwd", dir]) as SnapRetentionReport
+  const namespace = retention.namespaces[0]
+  if (retention.next_offset !== undefined || retention.totals.namespaces !== 1 || retention.namespaces.length !== 1 || namespace?.current !== true || namespace.snapshots !== 2 || namespace.latest !== "commit") {
+    fail(`direct retention report mismatch: ${JSON.stringify(retention)}`)
+  }
+  const retentionFlag = runStatus(["retention-report", "--cwd", dir, "--limit", "5"])
+  if (retentionFlag.status !== 1 || retentionFlag.stdout !== "" || !retentionFlag.stderr.includes("unknown flag")) {
+    fail(`direct retention report with an unknown flag must exit 1: ${JSON.stringify(retentionFlag)}`)
+  }
 
   // 4. Safety invariants: HEAD and the real index are untouched.
   if (git(dir, ["rev-parse", "HEAD"]) !== headBefore) fail("HEAD moved")

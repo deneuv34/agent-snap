@@ -145,6 +145,36 @@ func TestCLIRestorePlanRejectsBadArgumentsBeforeResolvingTheRepository(t *testin
 	}
 }
 
+func TestCLIRetentionReportRefusesAnUnknownFlag(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--limit", "5"}, "unknown flag"},
+		{[]string{"--path", "a"}, "unknown flag"},
+		{[]string{"--offset", "1", "--frobnicate"}, "unknown flag"},
+		{[]string{"namespace"}, "unknown flag"},
+		{[]string{"--cwd"}, "requires a value"},
+		{[]string{"--offset"}, "requires a value"},
+		{[]string{"--offset", "-1"}, "invalid value for --offset"},
+		{[]string{"--offset", "2147483648"}, "invalid value for --offset"},
+		{[]string{"--offset", "1.5"}, "invalid value for --offset"},
+		{[]string{"--offset", "many"}, "invalid value for --offset"},
+		{[]string{"--offset", ""}, "invalid value for --offset"},
+	} {
+		var out bytes.Buffer
+		if err := run(context.Background(), append([]string{"retention-report", "--cwd", "/not/a/repo"}, tc.args...), &out); err == nil || !strings.Contains(err.Error(), tc.want) || out.Len() != 0 {
+			t.Errorf("%v: expected an error containing %q and no output, got: %v", tc.args, tc.want, err)
+		}
+	}
+	for _, args := range [][]string{{}, {"--offset", "0"}, {"--offset", "2147483647"}} {
+		var out bytes.Buffer
+		if err := run(context.Background(), append([]string{"retention-report", "--cwd", "/not/a/repo"}, args...), &out); err == nil || !strings.Contains(err.Error(), "find git repository") {
+			t.Errorf("%v: in-range values reach the repository lookup, got: %v", args, err)
+		}
+	}
+}
+
 func TestCLIRejectsTrailingArgs(t *testing.T) {
 	for _, args := range [][]string{{"ping", "extra"}, {"version", "extra"}, {"serve", "extra"}} {
 		var out bytes.Buffer

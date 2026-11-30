@@ -198,6 +198,10 @@ const plan = await client.restorePlan(repo, snap.id)
 if (plan.snapshot.id !== snap.id || plan.entries.length !== 0 || plan.applicable !== true) throw new Error("restore plan mismatch: " + JSON.stringify(plan))
 const cliPlan = JSON.parse(execFileSync(bin, ["restore-plan", snap.id, "--cwd", repo], { encoding: "utf8" }))
 if (JSON.stringify(cliPlan) !== JSON.stringify(plan)) throw new Error("restore-plan CLI differs from the client plan: " + JSON.stringify(cliPlan))
+const cliRetention = JSON.parse(execFileSync(bin, ["retention-report", "--cwd", repo], { encoding: "utf8" }))
+const retention = await client.retentionReport(repo)
+if (retention.totals.namespaces !== 1 || retention.namespaces[0]?.snapshots !== 1 || retention.namespaces[0].current !== true) throw new Error("retention report mismatch: " + JSON.stringify(retention))
+if (JSON.stringify(cliRetention) !== JSON.stringify(retention)) throw new Error("retention-report CLI differs from the client report: " + JSON.stringify(cliRetention))
 await client.close()
 
 // opencode tarball: one default export that OpenCode 1.x (server) and 2.x (setup) both load

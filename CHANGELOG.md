@@ -12,8 +12,8 @@
   person drops the namespace.
 - The `agent-snap` binary answers `snapshot.retention_report` with a read-only
   report of every snapshot namespace in the repository (FR-17), at most 100 per
-  page. It writes nothing. `SnapClient.retentionReport` calls it. The CLI and the
-  host tools do not yet. No JSONL method deletes a ref, and a test in
+  page. It writes nothing. `SnapClient.retentionReport` calls it. The host tools
+  do not yet. No JSONL method deletes a ref, and a test in
   `internal/protocol` fails when the dispatcher gains a method that its closed
   list does not hold.
 - `snapshot.restore_plan` blocks a written path (a create, modify, or type
@@ -105,6 +105,9 @@
   rejects with the new `SnapRetentionReportUnsupportedError`, which extends
   `SnapRpcError`. `SnapLike` gains `retentionReport`, so an outside
   implementation must add it.
+- `agent-snap retention-report [--cwd <dir>] [--offset <n>]` prints one page of
+  the retention report (FR-17) as JSON, at most 100 namespaces. It exits 0 when
+  it prints a report and 1 on any error. It writes nothing and deletes nothing.
 - `agent-snap restore-plan <id> [--cwd <dir>] [--path <path>]... [--offset <n>]
   [--current-tree <oid>]` prints one page of the restore plan as JSON. It
   exits 0 when it prints a plan, including one that is not applicable, and 1 on

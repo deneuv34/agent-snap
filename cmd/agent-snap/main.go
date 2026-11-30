@@ -25,6 +25,8 @@ Usage:
                                                show one page of the diff between two snapshots, print JSON
   agent-snap restore-plan <id> [--cwd <dir>] [--path <path>]... [--offset <n>] [--current-tree <oid>]
                                                show one page of the plan to restore a snapshot, print JSON. Writes nothing.
+  agent-snap retention-report [--cwd <dir>] [--offset <n>]
+                                               show one page of the snapshot namespaces in the repository, print JSON. Writes nothing.
   agent-snap ping                              print protocol version info
   agent-snap serve                             JSONL request/response server on stdin/stdout
   agent-snap version                           print version
@@ -140,16 +142,27 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 			return err
 		}
 		return printJSON(stdout, plan)
+	case "retention-report":
+		cwd, offset, err := retentionReportFlags(args[1:])
+		if err != nil {
+			return err
+		}
+		store, err := snapshot.New(cwd)
+		if err != nil {
+			return err
+		}
+		report, err := store.RetentionReport(ctx, offset)
+		if err != nil {
+			return err
+		}
+		return printJSON(stdout, report)
 	default:
 		return fmt.Errorf("unknown command %q\n\n%s", args[0], usage)
 	}
 }
 
 func flags(args []string) (cwd, reason string, err error) {
-	cwd, err = os.Getwd()
-	if err != nil {
-		cwd = "."
-	}
+	cwd = defaultCwd()
 	var positional []string
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -183,10 +196,7 @@ func flags(args []string) (cwd, reason string, err error) {
 }
 
 func listFlags(args []string) (cwd string, limit int, err error) {
-	cwd, err = os.Getwd()
-	if err != nil {
-		cwd = "."
-	}
+	cwd = defaultCwd()
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--cwd", "--limit":
@@ -210,10 +220,7 @@ func listFlags(args []string) (cwd string, limit int, err error) {
 }
 
 func getFlags(args []string) (cwd, id string, err error) {
-	cwd, err = os.Getwd()
-	if err != nil {
-		cwd = "."
-	}
+	cwd = defaultCwd()
 	var positional []string
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -240,10 +247,7 @@ func getFlags(args []string) (cwd, id string, err error) {
 }
 
 func diffFlags(args []string) (cwd, from, to string, page snapshot.DiffPage, err error) {
-	cwd, err = os.Getwd()
-	if err != nil {
-		cwd = "."
-	}
+	cwd = defaultCwd()
 	var positional []string
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -284,10 +288,7 @@ func diffFlags(args []string) (cwd, from, to string, page snapshot.DiffPage, err
 }
 
 func restorePlanFlags(args []string) (cwd, id string, query snapshot.PlanQuery, err error) {
-	cwd, err = os.Getwd()
-	if err != nil {
-		cwd = "."
-	}
+	cwd = defaultCwd()
 	var positional, paths []string
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -335,6 +336,35 @@ func restorePlanFlags(args []string) (cwd, id string, query snapshot.PlanQuery, 
 		}
 	}
 	return cwd, positional[0], query, nil
+}
+
+func defaultCwd() string {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "."
+	}
+	return cwd
+}
+
+func retentionReportFlags(args []string) (cwd string, offset int, err error) {
+	cwd = defaultCwd()
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--cwd", "--offset":
+			if i+1 >= len(args) {
+				return "", 0, fmt.Errorf("flag %s requires a value", args[i])
+			}
+			if args[i] == "--cwd" {
+				cwd = args[i+1]
+			} else if offset, err = intFlag(args[i], args[i+1], 0, snapshot.MaxPageOffset); err != nil {
+				return "", 0, err
+			}
+			i++
+		default:
+			return "", 0, fmt.Errorf("unknown flag %q", args[i])
+		}
+	}
+	return cwd, offset, nil
 }
 
 func intFlag(name, value string, min, max int) (int, error) {

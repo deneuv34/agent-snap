@@ -17,7 +17,7 @@ that decision, with install and rollback steps.
 
 ## How it works
 
-1. A Go core (`cmd/agent-snap`) exposes `create` / `list` / `get` / `diff` / `restore-plan` / `ping` as
+1. A Go core (`cmd/agent-snap`) exposes `create` / `list` / `get` / `diff` / `restore-plan` / `retention-report` / `ping` as
    direct JSON commands and a long-running JSONL `serve` mode on stdin/stdout.
 2. Thin TypeScript adapters launch and reuse the Go subprocess:
    - `@agent-snap/opencode` — an OpenCode plugin (baseline at
@@ -73,6 +73,7 @@ agent-snap create "before big refactor" --cwd /path/to/repo   # prints snapshot 
 agent-snap list --cwd /path/to/repo --limit 10                # prints {"snapshots": [...]}
 agent-snap diff <from-id> <to-id> --cwd /path/to/repo         # prints one diff page
 agent-snap restore-plan <id> --cwd /path/to/repo              # prints one restore plan page, writes nothing
+agent-snap retention-report --cwd /path/to/repo               # prints one page of snapshot namespaces, writes nothing
 agent-snap ping                                               # {"status":"ok","version":...}
 agent-snap version
 agent-snap serve                                              # JSONL server on stdin/stdout
@@ -148,8 +149,9 @@ on any error, including a stale `--current-tree`.
 at most 100 per page, and changes nothing. Each namespace has its ref and
 snapshot counts, its oldest and newest identifiers, the state of `latest`, the
 worktree that maps to it, and a digest of its refs. `next_offset` names the
-next page. No JSONL method deletes a ref. The CLI and the host tools do not call
-this method yet. `SnapClient` calls it, as described below. See FR-17 in
+next page. No JSONL method deletes a ref. `SnapClient` calls this method, and
+the CLI prints the same report, both as described below. The host tools do not
+show it yet. See FR-17 in
 [`docs/BLINK_SPEC.md`](docs/BLINK_SPEC.md).
 
 `client.restorePlan(cwd, id, { paths?, offset?, currentTree? }, signal?)`
@@ -166,6 +168,12 @@ report that breaks section 8.7. It rejects with
 -32601, when the installed `agent-snap` cannot report retention. `SnapLike`
 gains `retentionReport`. See FR-17 in
 [`docs/BLINK_SPEC.md`](docs/BLINK_SPEC.md).
+
+The CLI exposes the same report as
+`agent-snap retention-report [--cwd <dir>] [--offset <n>]`. A page lists at most
+100 namespaces, and `--offset` takes an integer from 0 through 2147483647. The
+command exits `0` when it prints a report and `1` on any error. It writes
+nothing, and it deletes nothing.
 
 Both hosts expose the plan as `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)`.
 The tool is read-only and returns one page as text. It names the `offset` and

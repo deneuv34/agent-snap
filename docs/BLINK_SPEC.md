@@ -196,6 +196,7 @@ The executable is `agent-snap`. Blink is the product name in documentation and p
 | `get <id> [--cwd <dir>]` | Print the snapshot detail object for one snapshot as JSON. |
 | `diff <from> <to> [--cwd <dir>] [--offset <n>] [--max-patch-bytes <n>]` | Print one page of the diff result object (FR-14) as JSON. `--offset` takes an integer from 0 through 2147483647, and `--max-patch-bytes` an integer from 1024 through 1048576. |
 | `restore-plan <id> [--cwd <dir>] [--path <path>]... [--offset <n>] [--current-tree <oid>]` | Print one page of the restore plan object (FR-15) as JSON. `--path` may repeat, and with none the plan covers the whole tree. `--offset` takes an integer from 0 through 2147483647 and needs `--current-tree` when above 0. `--current-tree` takes a lowercase object ID. The command exits `0` when it prints a plan, including a plan that is not applicable, and `1` on any error. It writes nothing. |
+| `retention-report [--cwd <dir>] [--offset <n>]` | Print one page of the retention report object (FR-17) as JSON. `--offset` takes an integer from 0 through 2147483647. The command exits `0` when it prints a report and `1` on any error. It writes nothing. |
 | `ping` | Print protocol status and version JSON. |
 | `version` | Print the version string. |
 | `serve` | Process newline-delimited JSON requests on standard input and emit one JSON response per request on standard output. |
@@ -640,7 +641,7 @@ Errors:
 
 ### FR-17: Retention report
 
-**Status:** The Store, the protocol, and the TypeScript client are built. The CLI and the host tools are not. [`RETENTION.md`](RETENTION.md) records the design, its evidence, and the order of the pull requests that build it. Each of those pull requests adds its layer to FR-8 through FR-11 and section 7.1.
+**Status:** The Store, the protocol, the TypeScript client, and the CLI are built. The host tools are not. [`RETENTION.md`](RETENTION.md) records the design, its evidence, and the order of the pull requests that build it. Each of those pull requests adds its layer to FR-8 through FR-11 and section 7.1.
 
 A retention report lists every snapshot namespace in the repository. It is read-only. Blink never deletes a snapshot ref on its own, and no create, list, host event, or timer deletes one.
 
