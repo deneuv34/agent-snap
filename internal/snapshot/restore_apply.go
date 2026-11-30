@@ -306,18 +306,25 @@ func (r *restoreRun) writeResultTree() error {
 	return nil
 }
 
-func (r *restoreRun) startWrite() (restoreNext, error) {
+func (r *restoreRun) prepareWrite() error {
 	config, err := r.git.readConfig(r.ctx)
 	if err = r.cancelledOr(err); err != nil {
-		return nil, err
+		return err
 	}
 	if config != r.fingerprint {
-		return nil, r.cancelledOr(ErrConfigChanged)
+		return r.cancelledOr(ErrConfigChanged)
 	}
 	if err := r.cancelledOr(r.setIndexTime()); err != nil {
-		return nil, err
+		return err
 	}
 	afterRestoreStep("10.indextime")
+	return nil
+}
+
+func (r *restoreRun) startWrite() (restoreNext, error) {
+	if err := r.prepareWrite(); err != nil {
+		return nil, err
+	}
 
 	r.catch = catchStopSignals(r.discarded)
 	afterRestoreStep("10.signals")
