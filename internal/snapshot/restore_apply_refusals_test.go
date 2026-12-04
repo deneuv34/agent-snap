@@ -105,6 +105,41 @@ func TestRestoreRefusesAnOldGitBeforeAnyOtherGitWork(t *testing.T) {
 	}
 }
 
+func TestCheckRestoreMachineRefusesWhatStepTwoRefuses(t *testing.T) {
+	if err := CheckRestoreMachine(context.Background()); err != nil {
+		t.Fatalf("this machine's Git: %v", err)
+	}
+	fakeGit := func(t *testing.T, versionLine string) {
+		t.Helper()
+		bin := t.TempDir()
+		script := fmt.Sprintf("#!/bin/sh\necho '%s'\n", versionLine)
+		if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
+	t.Run("a Git older than 2.30", func(t *testing.T) {
+		fakeGit(t, "git version 2.29.3")
+		if err := CheckRestoreMachine(context.Background()); !errors.Is(err, ErrGitTooOld) {
+			t.Fatalf("error = %v, want %v", err, ErrGitTooOld)
+		}
+	})
+	t.Run("a version that does not parse", func(t *testing.T) {
+		fakeGit(t, "not a version")
+		err := CheckRestoreMachine(context.Background())
+		if err == nil || errors.Is(err, ErrGitTooOld) || !strings.Contains(err.Error(), "read git version") {
+			t.Fatalf("error = %v, want a read git version failure", err)
+		}
+	})
+	t.Run("a Git that cannot run", func(t *testing.T) {
+		t.Setenv("PATH", t.TempDir())
+		err := CheckRestoreMachine(context.Background())
+		if err == nil || !strings.HasPrefix(err.Error(), "read git version: ") {
+			t.Fatalf("error = %v, want a read git version failure", err)
+		}
+	})
+}
+
 func TestRestoreWriteWaitFailureNamesItself(t *testing.T) {
 	end := (&restoreWrite{cmd: exec.Command("git", "version")}).wait()
 
