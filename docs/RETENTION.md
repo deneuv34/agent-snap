@@ -309,7 +309,7 @@ Each ref comes back on its own, only when it does not exist, and only while its 
 
 - After a create had started a new chain, the three dropped items came back beside the new one, and the new `latest` stayed. Round 2's single transaction failed as a whole there with `reference already exists`.
 - With one item's object gone, that item failed with `nonexistent object`, and the other items and `latest` came back.
-- With `latest` a symbolic ref to `refs/heads/precious`, or a dangling one to `refs/heads/ghost`, the loop left `latest` and every branch unchanged, and created no branch.
+- With `latest` a symbolic ref to `refs/heads/precious`, or a dangling one to `refs/heads/ghost`, the loop left `latest` and every branch unchanged, and created no branch. On Git 2.30, the CI job showed that the loop replaces a dangling symbolic `latest` with the recorded value, because that Git treats it as absent. It still moves and creates no branch, because `--no-deref` writes `latest` itself.
 
 A `delete <latest>` line with no old value names no object, so the loop skips it. Recovery cannot bring back a dangling symbolic `latest`.
 

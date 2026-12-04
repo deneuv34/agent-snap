@@ -114,6 +114,19 @@ func namespaceRefs(t *testing.T, dir, ns string) []string {
 	return lines(git(t, dir, "for-each-ref", "--format=%(refname) %(objectname) %(symref)", refsPrefix+ns+"/"))
 }
 
+// itemRefs reads standard output alone, because Git 2.30 adds a warning about
+// a dangling symbolic latest to standard error.
+func itemRefs(t *testing.T, dir, ns string) []string {
+	t.Helper()
+	cmd := exec.Command("git", "for-each-ref", "--format=%(refname) %(objectname)", refsPrefix+ns+"/items/")
+	cmd.Dir, cmd.Env = dir, sanitizedEnv()
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("list item refs: %v", err)
+	}
+	return lines(strings.TrimSpace(string(out)))
+}
+
 func refValue(t *testing.T, dir, ref string) string {
 	t.Helper()
 	return git(t, dir, "for-each-ref", "--format=%(objectname)", ref)
@@ -316,7 +329,7 @@ func TestDropEachLatestState(t *testing.T) {
 				state.plant(t, dir, plantNamespace(t, dir, ns, 2))
 				main := refValue(t, dir, "refs/heads/main")
 				if state.dangling && danglingSymrefIsBroken() {
-					if _, err := dropNamespace(t, store, ns); !errors.Is(err, ErrBrokenRef) || len(namespaceRefs(t, dir, ns)) != 2 {
+					if _, err := dropNamespace(t, store, ns); !errors.Is(err, ErrBrokenRef) || len(itemRefs(t, dir, ns)) != 2 || !symbolicRefExists(t, dir, latestOf(ns)) {
 						t.Fatalf("want a refusal of the broken latest with nothing deleted, got %v", err)
 					}
 					return

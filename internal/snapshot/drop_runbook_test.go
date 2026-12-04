@@ -85,7 +85,7 @@ func TestRunbookCommands(t *testing.T) {
 					if target == "refs/heads/ghost" && danglingSymrefIsBroken() {
 						dropped = "refs/heads/precious"
 					}
-					items, _ := plantPrecious(t, dir, dropped)
+					items, precious := plantPrecious(t, dir, dropped)
 					record := mustDrop(t, store, ns).Record
 					git(t, dir, "symbolic-ref", latestOf(ns), target)
 					before := branches(t, dir)
@@ -95,10 +95,14 @@ func TestRunbookCommands(t *testing.T) {
 					if branches(t, dir) != before {
 						t.Fatalf("the loop moved or made a branch")
 					}
-					if !symbolicRefExists(t, dir, latestOf(ns)) || git(t, dir, "symbolic-ref", latestOf(ns)) != target {
+					kept := symbolicRefExists(t, dir, latestOf(ns)) && git(t, dir, "symbolic-ref", latestOf(ns)) == target
+					// Git 2.30 treats a dangling symbolic latest as absent, so the
+					// loop writes the recorded value there. It still makes no branch.
+					restored := dropped != target && !symbolicRefExists(t, dir, latestOf(ns)) && refValue(t, dir, latestOf(ns)) == precious
+					if !kept && !restored {
 						t.Fatalf("the loop replaced the symbolic latest")
 					}
-					got := lines(git(t, dir, "for-each-ref", "--format=%(refname) %(objectname)", refsPrefix+ns+"/items/"))
+					got := itemRefs(t, dir, ns)
 					if !reflect.DeepEqual(got, items) {
 						t.Fatalf("items %v, want %v", got, items)
 					}
