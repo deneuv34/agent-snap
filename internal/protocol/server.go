@@ -388,6 +388,13 @@ func optionalScope(params map[string]any) (snapshot.Scope, *Error) {
 	return snapshot.Scope{}, &Error{Code: CodeInvalidParams, Message: err.Error()}
 }
 
+func requireObjectID(params map[string]any, key string) (string, *Error) {
+	if _, ok := params[key]; !ok {
+		return "", &Error{Code: CodeInvalidParams, Message: "missing required param: " + key}
+	}
+	return optionalObjectID(params, key)
+}
+
 func optionalObjectID(params map[string]any, key string) (string, *Error) {
 	raw, ok := params[key]
 	if !ok {
