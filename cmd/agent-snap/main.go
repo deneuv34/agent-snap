@@ -29,6 +29,7 @@ Usage:
                                                show one page of the snapshot namespaces in the repository, print JSON. Writes nothing.
   agent-snap ping                              print protocol version info
   agent-snap serve                             JSONL request/response server on stdin/stdout
+  agent-snap serve --restore                   JSONL server that answers ping, applies one restore, and exits
   agent-snap version                           print version
 
 Snapshots are stored as hidden git refs (refs/agent-snapshots/...). HEAD and the
@@ -54,10 +55,13 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 	switch args[0] {
 	case "serve":
-		if len(args) > 1 {
-			return fmt.Errorf("command %q takes no arguments", args[0])
+		switch {
+		case len(args) == 1:
+			return protocol.Serve(ctx, os.Stdin, stdout)
+		case len(args) == 2 && args[1] == "--restore":
+			return serveRestore(ctx, stdout)
 		}
-		return protocol.Serve(ctx, os.Stdin, stdout)
+		return fmt.Errorf("command %q takes no arguments or exactly --restore", args[0])
 	case "ping":
 		if len(args) > 1 {
 			return fmt.Errorf("command %q takes no arguments", args[0])
@@ -159,6 +163,17 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	default:
 		return fmt.Errorf("unknown command %q\n\n%s", args[0], usage)
 	}
+}
+
+// A write to a closed standard output or error returns an error instead of
+// ending the core with SIGPIPE, so the core still ends the restore lock and
+// removes its scratch directory. The context stays registered after main stops
+// its own, so a second signal is caught too.
+func serveRestore(ctx context.Context, stdout io.Writer) error {
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return protocol.ServeRestore(ctx, os.Stdin, stdout)
 }
 
 func flags(args []string) (cwd, reason string, err error) {
