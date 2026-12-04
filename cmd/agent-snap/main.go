@@ -30,6 +30,8 @@ Usage:
   agent-snap ping                              print protocol version info
   agent-snap serve                             JSONL request/response server on stdin/stdout
   agent-snap version                           print version
+  agent-snap drop <namespace> --digest <hex> [--cwd <dir>]
+                                               delete every snapshot ref of one namespace, after you type a code on the terminal
 
 Snapshots are stored as hidden git refs (refs/agent-snapshots/...). HEAD and the
 real index are never touched.`
@@ -68,6 +70,9 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 			return fmt.Errorf("command %q takes no arguments", args[0])
 		}
 		fmt.Fprintln(stdout, protocol.Version)
+		return nil
+	case "drop":
+		os.Exit(runDrop(ctx, args[1:], stdout))
 		return nil
 	case "create":
 		cwd, reason, err := flags(args[1:])
