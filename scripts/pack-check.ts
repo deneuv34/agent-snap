@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
@@ -117,7 +117,7 @@ function main(): void {
   try {
     // 1. Pack each workspace.
     const tarballs: Array<{ workspace: string; path: string }> = []
-    for (const workspace of ["@agent-snap/core", "@agent-snap/pi", "@agent-snap/opencode"]) {
+    for (const workspace of ["@agent-snap/core", "@agent-snap/pi", "@agent-snap/opencode", "@agent-snap/claude-code"]) {
       const dir = join(root, "packages", workspace.slice("@agent-snap/".length))
       const output = run("bun", ["pm", "pack", "--destination", work, "--quiet"], dir)
       const path = output.trim().split("\n").pop()?.trim() ?? ""
@@ -147,7 +147,47 @@ function main(): void {
       if (workspace === "@agent-snap/core") {
         if (!listing.includes("package/dist/index.js")) fail("core tarball missing dist/index.js")
       }
+      if (workspace === "@agent-snap/claude-code") {
+        for (const file of [".claude-plugin/plugin.json", "hooks/hooks.json", ".mcp.json", "dist/main.js"]) {
+          if (!listing.includes(`package/${file}`)) fail(`claude-code tarball missing ${file}`)
+        }
+        if (listing.includes("package/src/")) fail(`claude-code tarball ships sources:\n${listing}`)
+      }
     }
+
+    // 2b. Claude Code copies a plugin into its cache and installs npm
+    // dependencies only from a registry lockfile, so the packed plugin must
+    // run from a bare extraction with no node_modules anywhere above it.
+    const claudeTarball = tarballs.find((t) => t.workspace === "@agent-snap/claude-code")?.path ?? fail("claude-code tarball missing")
+    const pluginParent = join(work, "claude-plugin")
+    mkdirSync(pluginParent)
+    run("tar", ["-xzf", claudeTarball, "-C", pluginParent])
+    const pluginRoot = join(pluginParent, "package")
+    const pluginPkg = JSON.parse(readFileSync(join(pluginRoot, "package.json"), "utf8")) as { dependencies?: object }
+    if (pluginPkg.dependencies !== undefined) fail(`claude-code plugin declares runtime dependencies: ${JSON.stringify(pluginPkg.dependencies)}`)
+    for (const file of [join("hooks", "hooks.json"), ".mcp.json"]) {
+      if (!readFileSync(join(pluginRoot, file), "utf8").includes("${CLAUDE_PLUGIN_ROOT}/dist/main.js")) fail(`${file} does not run dist/main.js`)
+    }
+    const pluginRepo = mkdtempSync(join(tmpdir(), "pack-check-claude-repo-"))
+    const pluginGit = (args: string[]) => run("git", ["-c", "user.name=Pack Check", "-c", "user.email=t@e.c", ...args], pluginRepo)
+    pluginGit(["init", "-b", "main"])
+    writeFileSync(join(pluginRepo, "file.txt"), "initial\n")
+    pluginGit(["add", "file.txt"])
+    pluginGit(["commit", "-m", "initial"])
+    const hook = spawnSync("node", [join(pluginRoot, "dist", "main.js"), "hook"], {
+      cwd: pluginRepo,
+      encoding: "utf8",
+      input: JSON.stringify({ session_id: "pack-check", hook_event_name: "SessionStart", source: "startup", cwd: pluginRepo }),
+      env: { ...process.env, AGENT_SNAP_BIN: bin },
+    })
+    if (hook.status !== 0 || hook.stdout !== "" || !hook.stderr.includes("session-start snapshot")) {
+      fail(`packed claude-code hook did not snapshot: status=${hook.status} stdout=${hook.stdout} stderr=${hook.stderr}`)
+    }
+    const pluginList = JSON.parse(run(bin, ["list", "--cwd", pluginRepo])) as { snapshots: Array<{ reason: string; source?: string; host?: string }> }
+    if (JSON.stringify(pluginList.snapshots.map(({ reason, source, host }) => [reason, source, host])) !== JSON.stringify([["session-start", "session-start", "claude-code"]])) {
+      fail(`packed claude-code hook left unexpected snapshots: ${JSON.stringify(pluginList)}`)
+    }
+    rmSync(pluginRepo, { recursive: true, force: true })
 
     // 3. Install the tarballs plus the pi peer dependency into a clean project,
     //    with npm because that is how Pi installs packages.
@@ -162,7 +202,7 @@ function main(): void {
 
     // 4. Run checks against the installed tarballs.
     const checkScript = `
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { cpSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"

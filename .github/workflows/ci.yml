@@ -113,7 +113,7 @@ jobs:
         with:
           node-version: 22
       - run: bun install --frozen-lockfile
-      - name: core and pi unit tests on Node
+      - name: core, pi, and claude-code unit tests on Node
         run: bun run test:node
 
   smoke:
@@ -156,11 +156,11 @@ jobs:
       - name: integration tests against real binary on Bun
         env:
           AGENT_SNAP_BIN: ${{ github.workspace }}/bin/${{ matrix.bin }}
-        run: bun test --timeout 30000 ./packages/core/test/integration.test.ts ./packages/pi/test/integration.test.ts
+        run: bun test --timeout 30000 ./packages/core/test/integration.test.ts ./packages/pi/test/integration.test.ts ./packages/claude-code/test/integration.test.ts
       - name: integration tests against real binary on Node
         env:
           AGENT_SNAP_BIN: ${{ github.workspace }}/bin/${{ matrix.bin }}
-        run: node --import tsx --test packages/core/test/integration.test.ts packages/pi/test/integration.test.ts
+        run: node --import tsx --test packages/core/test/integration.test.ts packages/pi/test/integration.test.ts packages/claude-code/test/integration.test.ts
 
   package:
     name: Packed-package install check

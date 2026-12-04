@@ -3,17 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Zero-impact git working-tree snapshots for AI agent sessions (Go core + Pi/OpenCode connectors)",
+  "description": "Zero-impact git working-tree snapshots for AI agent sessions (Go core + Pi/OpenCode/Claude Code connectors)",
   "license": "MIT",
   "workspaces": [
     "packages/*"
   ],
   "scripts": {
     "build": "bun run --filter './packages/*' build",
-    "typecheck": "bun --bun tsc --noEmit -p packages/core && bun --bun tsc --noEmit -p packages/pi && bun --bun tsc --noEmit -p packages/opencode && bun --bun tsc --noEmit -p tsconfig.json",
+    "typecheck": "bun --bun tsc --noEmit -p packages/core && bun --bun tsc --noEmit -p packages/pi && bun --bun tsc --noEmit -p packages/opencode && bun --bun tsc --noEmit -p packages/claude-code && bun --bun tsc --noEmit -p tsconfig.json",
     "pretest": "bun run build",
     "test": "bun test --timeout 30000 ./packages",
-    "test:node": "bun run build && node --import tsx --test packages/core/test/*.test.ts packages/pi/test/*.test.ts",
+    "test:node": "bun run build && node --import tsx --test packages/core/test/*.test.ts packages/pi/test/*.test.ts packages/claude-code/test/*.test.ts",
     "smoke": "bun scripts/smoke.ts",
     "pack-check": "bun scripts/pack-check.ts"
   },
@@ -33,6 +33,7 @@
     "git",
     "opencode",
     "pi",
+    "claude-code",
     "coding-agent"
   ]
 }

@@ -1,0 +1,17 @@
+{
+  "name": "agent-snap",
+  "owner": {
+    "name": "deneuv34"
+  },
+  "description": "Blink: zero-impact Git working-tree snapshots for AI agent sessions.",
+  "plugins": [
+    {
+      "name": "agent-snap",
+      "description": "Blink: zero-impact Git working-tree snapshots for Claude Code sessions. A baseline at session start, a checkpoint after every turn, and read-only snapshot tools.",
+      "source": {
+        "source": "npm",
+        "package": "@agent-snap/claude-code"
+      }
+    }
+  ]
+}

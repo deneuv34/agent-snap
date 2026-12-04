@@ -11,6 +11,13 @@
         "typescript": "^5.7.0",
       },
     },
+    "packages/claude-code": {
+      "name": "@agent-snap/claude-code",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@agent-snap/core": "0.1.0",
+      },
+    },
     "packages/core": {
       "name": "@agent-snap/core",
       "version": "0.1.0",
@@ -46,6 +53,8 @@
     },
   },
   "packages": {
+    "@agent-snap/claude-code": ["@agent-snap/claude-code@workspace:packages/claude-code"],
+
     "@agent-snap/core": ["@agent-snap/core@workspace:packages/core"],
 
     "@agent-snap/opencode": ["@agent-snap/opencode@workspace:packages/opencode"],

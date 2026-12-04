@@ -1,0 +1,37 @@
+{
+  "name": "@agent-snap/claude-code",
+  "version": "0.1.0",
+  "description": "Blink plugin for Claude Code: baseline snapshot at SessionStart, snapshot at Stop, read-only snapshot tools over MCP",
+  "type": "module",
+  "files": [
+    ".claude-plugin",
+    "hooks",
+    ".mcp.json",
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "bun build src/main.ts --target=node --format=esm --outfile=dist/main.js",
+    "prepack": "bun run build"
+  },
+  "devDependencies": {
+    "@agent-snap/core": "0.1.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "keywords": [
+    "claude-code",
+    "blink",
+    "agent-snap",
+    "snapshot",
+    "git",
+    "working-tree",
+    "coding-agent"
+  ]
+}
