@@ -10,7 +10,10 @@
   `snapshot.restore` and exits, or ends at the end of input once the request in
   flight has answered. `SIGINT`, `SIGTERM`, and the end of input cancel a restore
   that has not reached its write and never end the read loop, so a request that
-  it reads after a cancel answers `restore cancelled before the write`. Its
+  it reads after a cancel answers `restore cancelled before the write`. After it
+  takes a `snapshot.restore`, the entry reads and discards every later line
+  until the end of input and answers none of them, so that the end of input
+  still cancels the restore before its write. Its
   `ping` result adds `restore`, which is `supported` or the reason this binary
   or, with `cwd`, this worktree cannot restore. New codes are `-32003`
   for a plan that is not applicable, `-32004` for values that come from

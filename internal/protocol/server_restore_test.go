@@ -3,6 +3,7 @@
 package protocol
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -225,43 +226,80 @@ func TestServeRestoreAnswersALineReadAfterACancel(t *testing.T) {
 }
 
 func TestServeRestoreEndOfInputCancelsBeforeTheWrite(t *testing.T) {
-	dir := protocolRepo(t)
-	c := newRestoreCase(t, dir)
-	b := newBlocker(t)
-	if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("*.slow filter=slow\n"), 0o644); err != nil {
+	for _, tc := range []struct {
+		name     string
+		trailing []string
+	}{
+		{"nothing follows the request", nil},
+		{"a blank line follows the request", []string{""}},
+		{"a ping follows the request", []string{requestLine(2, "ping", nil)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := protocolRepo(t)
+			c := newRestoreCase(t, dir)
+			b := newBlocker(t)
+			if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("*.slow filter=slow\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			writeFiles(t, dir, "x.slow")
+			gitOutput(t, dir, "", "config", "filter.slow.clean", b.wait+"; cat")
+			dirty := worktreeState(t, dir)
+			scratch := t.TempDir()
+			for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+				t.Setenv(key, scratch)
+			}
+			server := startRestoreServer(t, context.Background())
+			server.send(c.request())
+			for _, line := range tc.trailing {
+				server.send(line)
+			}
+			for deadline := time.Now().Add(restoreWait); ; time.Sleep(10 * time.Millisecond) {
+				if _, err := os.Stat(b.started); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the clean filter never started")
+				}
+			}
+
+			server.in.Close()
+
+			wantError(t, server.receive(), CodeInternalError, "restore cancelled before the write")
+			if err := server.wait(); err != nil {
+				t.Fatal(err)
+			}
+			if extra, open := <-server.lines; open {
+				t.Fatalf("the entry answered a line that followed the restore: %s", extra)
+			}
+			if !maps.Equal(dirty, worktreeState(t, dir)) {
+				t.Fatal("a restore that the end of input cancelled changed the working tree")
+			}
+			if entries, err := os.ReadDir(scratch); err != nil || len(entries) > 0 {
+				t.Fatalf("the cancelled restore left %v in the scratch root (read error %v)", entries, err)
+			}
+			assertRestoreLockFree(t, dir)
+		})
+	}
+}
+
+func TestServeRestoreEndOfInputAfterTheRequestAndABlankLineCancelsTheRestore(t *testing.T) {
+	c := newRestoreCase(t, protocolRepo(t))
+	dirty := worktreeState(t, c.dir)
+	var out bytes.Buffer
+
+	if err := ServeRestore(context.Background(), strings.NewReader(c.request()+"\n\n"), &out); err != nil {
 		t.Fatal(err)
 	}
-	writeFiles(t, dir, "x.slow")
-	gitOutput(t, dir, "", "config", "filter.slow.clean", b.wait+"; cat")
-	dirty := worktreeState(t, dir)
-	scratch := t.TempDir()
-	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
-		t.Setenv(key, scratch)
-	}
-	server := startRestoreServer(t, context.Background())
-	server.send(c.request())
-	for deadline := time.Now().Add(restoreWait); ; time.Sleep(10 * time.Millisecond) {
-		if _, err := os.Stat(b.started); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the clean filter never started")
-		}
-	}
 
-	server.in.Close()
-
-	wantError(t, server.receive(), CodeInternalError, "restore cancelled before the write")
-	if err := server.wait(); err != nil {
-		t.Fatal(err)
+	responses := decodeResponses(t, out.String())
+	if len(responses) != 1 {
+		t.Fatalf("answers = %v, want one", responses)
 	}
-	if !maps.Equal(dirty, worktreeState(t, dir)) {
+	wantError(t, responses[0], CodeInternalError, "restore cancelled before the write")
+	if !maps.Equal(dirty, worktreeState(t, c.dir)) {
 		t.Fatal("a restore that the end of input cancelled changed the working tree")
 	}
-	if entries, err := os.ReadDir(scratch); err != nil || len(entries) > 0 {
-		t.Fatalf("the cancelled restore left %v in the scratch root (read error %v)", entries, err)
-	}
-	assertRestoreLockFree(t, dir)
+	assertRestoreLockFree(t, c.dir)
 }
 
 func TestServeRestoreAlreadyAppliedIsAResult(t *testing.T) {

@@ -13,13 +13,16 @@ import (
 
 // ServeRestore is the entry of `agent-snap serve --restore`, the only one that
 // dispatches snapshot.restore. A cancel of ctx never ends its loop, so every
-// line it takes gets an answer. The loop ends after the answer to one
-// snapshot.restore, or when the line channel closes, which happens only after
-// the request in flight has answered. The end of input cancels a
-// snapshot.restore in flight and never a ping.
+// line it takes before a snapshot.restore gets an answer. The loop ends after
+// the answer to one snapshot.restore, or when the line channel closes, which
+// happens only after the request in flight has answered. After it takes a
+// snapshot.restore it takes no more lines, and the reader discards the rest
+// until the end of input, so that the end of input still cancels the restore.
+// The end of input cancels a snapshot.restore in flight and never a ping.
 func ServeRestore(ctx context.Context, in io.Reader, out io.Writer) error {
 	lines := make(chan string)
 	ended := make(chan struct{})
+	draining := make(chan struct{})
 	stop := make(chan struct{})
 	defer close(stop)
 	var readErr error
@@ -30,6 +33,7 @@ func ServeRestore(ctx context.Context, in io.Reader, out io.Writer) error {
 		for scanner.Scan() {
 			select {
 			case lines <- scanner.Text():
+			case <-draining:
 			case <-stop:
 				return
 			}
@@ -47,7 +51,7 @@ func ServeRestore(ctx context.Context, in io.Reader, out io.Writer) error {
 		var restored bool
 		var err error
 		if rerr == nil {
-			restored, err = dispatchRestore(ctx, ended, enc, &req)
+			restored, err = dispatchRestore(ctx, ended, draining, enc, &req)
 		} else {
 			err = writeResponse(enc, req.ID, nil, rerr)
 		}
@@ -67,14 +71,14 @@ func ServeRestore(ctx context.Context, in io.Reader, out io.Writer) error {
 // dispatchRestore writes its own response, because the answer to a
 // snapshot.restore is written inside Store.Restore, while the core still
 // discards stop signals.
-func dispatchRestore(ctx context.Context, ended <-chan struct{}, enc *json.Encoder, req *Request) (restored bool, err error) {
+func dispatchRestore(ctx context.Context, ended <-chan struct{}, draining chan<- struct{}, enc *json.Encoder, req *Request) (restored bool, err error) {
 	var result any
 	var rerr *Error
 	switch req.Method {
 	case "ping":
 		result, rerr = pingRestore(ctx, req.Params)
 	case "snapshot.restore":
-		return true, restoreSnapshot(ctx, ended, enc, req)
+		return true, restoreSnapshot(ctx, ended, draining, enc, req)
 	default:
 		rerr = &Error{Code: CodeMethodNotFound, Message: "method not found"}
 	}
@@ -117,7 +121,8 @@ func checkWorktreeSupport(cwd string) error {
 	return store.CheckRestoreSupport()
 }
 
-func restoreSnapshot(ctx context.Context, ended <-chan struct{}, enc *json.Encoder, req *Request) error {
+func restoreSnapshot(ctx context.Context, ended <-chan struct{}, draining chan<- struct{}, enc *json.Encoder, req *Request) error {
+	close(draining)
 	cwd, restoreReq, rerr := restoreParams(req.Params)
 	if rerr != nil {
 		return writeResponse(enc, req.ID, nil, rerr)

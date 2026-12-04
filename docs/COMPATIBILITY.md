@@ -124,13 +124,16 @@ never reads an invalid `paths` as the whole tree. An error response means that
 the request wrote nothing. Once the write has started, the answer is a result
 for every outcome, `applied`, `already_applied`, `stopped`, and `unknown`.
 
-The loop answers every request line that it reads. It answers every method other
+The loop answers every line that it takes before a `snapshot.restore`. It answers every method other
 than these two with `-32601`. A signal and the end of standard input cancel a
 restore that has not reached its write, and a request that it reads after a
 cancel answers `-32603` `restore cancelled before the write`. The loop ends
 after the answer to one `snapshot.restore`, or at the end of input once the
-request in flight has answered. A write that fails because standard output is
-closed ends it with an error and status `1`, after the restore ended its lock.
+request in flight has answered. After it takes a `snapshot.restore`, the entry
+reads and discards every later line until the end of input, so that the end of
+input still cancels the restore before its write, and it answers none of them.
+A write that fails because standard output is closed ends it with an error and
+status `1`, after the restore ended its lock.
 
 A binary that predates the entry rejects `serve --restore` as an argument error
 and exits before it answers. Method names, the `restore` field, and codes
