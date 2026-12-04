@@ -13,7 +13,7 @@ revision of that record and compatibility tests.
 | Surface | Value |
 | --- | --- |
 | Protocol / CLI (`agent-snap version`, `ping.version`) | `0.1.0` |
-| npm `@agent-snap/core`, `@agent-snap/opencode`, `@agent-snap/pi` | `0.1.0` |
+| npm `@agent-snap/core`, `@agent-snap/opencode`, `@agent-snap/pi`, `@agent-snap/claude-code` | `0.1.0` |
 | Release builds may override the Go version with `-ldflags "-X github.com/deneuv34/agent-snap/internal/protocol.Version=x.y.z"` | must match the npm version of the same release |
 
 ## CLI
@@ -330,7 +330,7 @@ success and error payload is runtime-validated before it reaches a host.
 `retentionReport` needs a binary that answers `snapshot.retention_report`.
 Against an older binary, only `retentionReport` and the
 `agent_snap_retention_report` tool fail, with
-`SnapRetentionReportUnsupportedError`. Both hosts let that error reach the
+`SnapRetentionReportUnsupportedError`. Every host lets that error reach the
 person, and its message says to upgrade `agent-snap`. The export is additive, and `SnapLike`
 gains a required `retentionReport` method, so an outside implementation must
 add it.
@@ -393,6 +393,25 @@ packed tarball through Pi 0.84.1, the floor of the range. Manifest key:
 
 The packaged extension must expose `package.json` and `dist/` at the extension
 directory root. Pi does not recurse into wrapper `node_modules`.
+
+## Claude Code plugin (`@agent-snap/claude-code`)
+
+Needs `node` 22.19 or later on `PATH`. The plugin and its MCP server are both
+named `agent-snap`, so Claude Code names each tool
+`mcp__plugin_agent-snap_agent-snap__<tool>`. The repository's
+`.claude-plugin/marketplace.json` lists the plugin as `agent-snap`, sourced
+from the npm package. The package is one bundle, `dist/main.js`, with
+`@agent-snap/core` inside and no runtime npm dependencies.
+
+| Hook / tool | Behaviour |
+| --- | --- |
+| `SessionStart` | Baseline (`session-start`) for every source except `compact`. Claude Code waits for it. Failure goes to stderr, and the hook exits 0. |
+| `Stop` | Synchronous `agent-stop` snapshot, once per finished turn. Failure goes to stderr, and the hook exits 0. |
+| `agent_snap_create(reason?, cwd?)` / `agent_snap_list(cwd?, limit?)` / `agent_snap_get(id, cwd?)` / `agent_snap_diff(from, to, offset?, max_patch_bytes?, cwd?)` | MCP tools, with the text of the other hosts. |
+| `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)` | MCP tool. One page of the restore plan, as Git evidence text. Read-only. Needs a binary that answers `snapshot.restore_plan`. Applies nothing. |
+| `agent_snap_retention_report(offset?, cwd?)` | MCP tool. One page of the retention report, as Git evidence text. Read-only. Needs a binary that answers `snapshot.retention_report`. Ends with a line for the person. No tool deletes. |
+| Arguments | The server checks each call against its tool's input schema and answers a call outside it with a tool error. |
+| Origin | Host `claude-code`; source `session-start`, `agent-stop`, or `tool`. |
 
 ## Compatibility promises
 

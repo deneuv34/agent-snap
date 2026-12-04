@@ -10,7 +10,8 @@ or the working tree. Snapshots live in hidden git refs
 branch`, and never collide with your real history.
 
 Blink ships as the `agent-snap` executable and the `@agent-snap/core`,
-`@agent-snap/opencode`, and `@agent-snap/pi` packages. Those names, the JSONL
+`@agent-snap/opencode`, `@agent-snap/pi`, and `@agent-snap/claude-code`
+packages. Those names, the JSONL
 methods, and the `refs/agent-snapshots/` refs stay as they are, so an existing
 configuration keeps working. [docs/NAMESPACE.md](docs/NAMESPACE.md) records
 that decision, with install and rollback steps.
@@ -32,6 +33,9 @@ that decision, with install and rollback steps.
      `agent_snap_retention_report` tools and
      `agent-snap-create` / `agent-snap-list` / `agent-snap-get` /
      `agent-snap-diff` commands).
+   - `@agent-snap/claude-code` is a Claude Code plugin. It takes a baseline at
+     `SessionStart` and a snapshot at every `Stop`, and serves the same six
+     tools from a stdio MCP server.
 3. Every create builds a tree from a **temporary index**
    (`GIT_INDEX_FILE` pointing at a scratch file), so the real index is never
    written. The commit is created with `git commit-tree` against hidden refs —
@@ -53,7 +57,8 @@ feature, with a diagram for each.
 - Go 1.26+
 - git 2.30+
 - To use the adapters: Pi runs them on Node.js 22.19+ (the same floor as Pi
-  Coding Agent), and OpenCode runs them on its bundled Bun.
+  Coding Agent), OpenCode runs them on its bundled Bun, and the Claude Code
+  plugin needs Node.js 22.19+ on `PATH`.
 - To develop the adapters: Bun 1.4+, plus Node.js 22.19+ for the Node test
   run and pack-check.
 
@@ -128,8 +133,8 @@ Error codes: `-32700` parse error, `-32601` method not found,
 `source` and `host` are the snapshot's origin: what asked for it, and which
 integration sent the request. Each is a lowercase hyphenated token of at most
 64 characters. They are stored in the snapshot commit and returned by create,
-list, and get when present. The CLI records `source: cli`; the OpenCode and Pi
-integrations record their own host and event. Origin is reported by the
+list, and get when present. The CLI records `source: cli`; the OpenCode, Pi,
+and Claude Code integrations record their own host and event. Origin is reported by the
 caller, so treat it as a label, not evidence. No session identifiers are
 stored. See FR-13 in [`docs/BLINK_SPEC.md`](docs/BLINK_SPEC.md).
 
@@ -157,7 +162,7 @@ at most 100 per page, and changes nothing. Each namespace has its ref and
 snapshot counts, its oldest and newest identifiers, the state of `latest`, the
 worktree that maps to it, and a digest of its refs. `next_offset` names the
 next page. No JSONL method deletes a ref. `SnapClient` calls this method, the
-CLI prints the same report, and both hosts show it, all as described below. See
+CLI prints the same report, and every host shows it, all as described below. See
 FR-17 in
 [`docs/BLINK_SPEC.md`](docs/BLINK_SPEC.md).
 
@@ -182,13 +187,13 @@ The CLI exposes the same report as
 command exits `0` when it prints a report and `1` on any error. It writes
 nothing, and it deletes nothing.
 
-Both hosts expose the report as `agent_snap_retention_report(offset?, cwd?)`.
+Every host exposes the report as `agent_snap_retention_report(offset?, cwd?)`.
 The tool is read-only and returns one page as text. It names the `offset` to
 request next. It ends with a line for the person, who can drop a namespace from
-their own terminal. Neither host has a tool that deletes, and the `drop`
+their own terminal. No host has a tool that deletes, and the `drop`
 command that line names is not built in this release.
 
-Both hosts expose the plan as `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)`.
+Every host exposes the plan as `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)`.
 The tool is read-only and returns one page as text. It names the `offset` and
 `current_tree` to request next. No release can apply a restore. See FR-15 in
 [`docs/BLINK_SPEC.md`](docs/BLINK_SPEC.md).
@@ -263,6 +268,35 @@ The extension:
   `command` on each snapshot.
 
 Set `AGENT_SNAP_BIN` if the binary is not on `PATH`.
+
+### Claude Code plugin
+
+Install from this repository's marketplace once `@agent-snap/claude-code` is
+on npm:
+
+```text
+/plugin marketplace add deneuv34/agent-snap
+/plugin install agent-snap@agent-snap
+```
+
+Or load a local build for one session with
+`claude --plugin-dir packages/claude-code`. The plugin:
+
+- takes a `session-start` baseline at `SessionStart`, but not on compaction.
+  Claude Code finishes it before the first model response,
+- takes an `agent-stop` snapshot synchronously at every `Stop`, once per
+  finished turn, so there is no burst to coalesce,
+- exposes `agent_snap_create`, `agent_snap_list`, `agent_snap_get`,
+  `agent_snap_diff`, `agent_snap_restore_plan`, and
+  `agent_snap_retention_report` through a stdio MCP server, with the
+  arguments of the other hosts. Claude Code names them
+  `mcp__plugin_agent-snap_agent-snap__<tool>`,
+- records host `claude-code` and source `session-start`, `agent-stop`, or
+  `tool` on each snapshot.
+
+It ships as one self-contained bundle, because Claude Code copies plugins into
+its cache and installs npm dependencies only from a registry lockfile. Set
+`AGENT_SNAP_BIN` if the binary is not on `PATH`.
 
 ## Development
 

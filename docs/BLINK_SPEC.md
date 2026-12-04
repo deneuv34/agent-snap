@@ -40,11 +40,11 @@ Normal Git commits are not sufficient for this purpose: committing affects the u
 - List snapshots for a repository, newest first.
 - Look up one snapshot by identifier and inspect its commit, tree, parent, and changed paths.
 - Compare two snapshots and page through their changed files and hunks.
-- Preview a restore of all or selected paths, one page at a time, without writing anything. FR-15 specifies this. The Store, protocol, client, CLI, and both hosts build the plan.
+- Preview a restore of all or selected paths, one page at a time, without writing anything. FR-15 specifies this. The Store, protocol, client, CLI, and every host build the plan.
 - Record which host integration and which event or action asked for each snapshot.
 - Expose a CLI and a long-running JSONL protocol server.
 - Provide a type-safe TypeScript client for the Go core.
-- Integrate automatic and manual snapshot creation with OpenCode and Pi Coding Agent.
+- Integrate automatic and manual snapshot creation with OpenCode, Pi Coding Agent, and Claude Code.
 - Deduplicate snapshots when the resulting working-tree tree is unchanged.
 - Isolate refs per Git worktree and update the latest pointer atomically.
 
@@ -256,7 +256,22 @@ The executable is `agent-snap`. Blink is the product name in documentation and p
 - Expose `agent_snap_create(reason?, cwd?)`, `agent_snap_list(cwd?, limit?)`, `agent_snap_get(id, cwd?)`, `agent_snap_diff(from, to, offset?, max_patch_bytes?, cwd?)`, `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)`, `agent_snap_retention_report(offset?, cwd?)`, `agent-snap-create`, `agent-snap-list`, `agent-snap-get <id>`, and `agent-snap-diff <from> <to>`. The diff command shows the first 12 lines of the tool's text.
 - Send host `pi` on every create, with source `session-start` (`session_start`), `agent-settled` (`agent_settled`), `tool` (`agent_snap_create`), or `command` (`agent-snap-create`).
 
-#### Both hosts
+#### Claude Code
+
+Claude Code runs each hook as a separate short-lived process, so the plugin keeps no session state in memory. Claude Code copies a plugin into its cache and installs npm dependencies only from a registry lockfile, so the plugin ships as one self-contained bundle with no runtime npm dependencies.
+
+- Each hook reads the hook JSON from stdin, creates at most one snapshot through `SnapClient`, closes the client, and exits 0. Hook stdout stays empty, because Claude Code adds `SessionStart` stdout to the model context. Failures go to stderr and never block the host.
+- At `SessionStart`, create a `session-start` baseline for every source except `compact`, which continues a session already in progress. Claude Code holds the first model response until the hook exits, so the baseline is a session-start barrier.
+- At `Stop`, create an `agent-stop` snapshot synchronously. `Stop` fires once per finished turn and not on a user interrupt, and the next turn does not start until the hook exits. No coalescing window or busy cancellation applies.
+- `SubagentStop`, `UserPromptSubmit`, and `SessionEnd` are not registered. The parent turn's `Stop` captures subagent edits. The next `Stop`, or the next session's baseline, captures the state that an interrupted turn left.
+- Each hook declares a 60-second timeout, so the client's 30-second request timeout and its teardown finish before Claude Code cancels the hook. If the hook process dies anyway, the POSIX guardian sees its stdin close and tears down the process group.
+- A stdio MCP server, started once per session, owns one `SnapClient` and exposes `agent_snap_create(reason?, cwd?)`, `agent_snap_list(cwd?, limit?)`, `agent_snap_get(id, cwd?)`, `agent_snap_diff(from, to, offset?, max_patch_bytes?, cwd?)`, `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)`, and `agent_snap_retention_report(offset?, cwd?)` with caller cancellation support. `cwd` defaults to the server's working directory, which Claude Code sets to the project directory. Claude Code names each tool `mcp__plugin_agent-snap_agent-snap__<tool>`.
+- The server checks each call against the input schema that its tool lists, with the bounds of the other hosts. An unknown argument, a wrong type, a value out of bounds, or a missing required argument is a tool error, and the client never sees the call. `SnapClient.list` drops a limit below 1 instead of refusing it, so the server cannot leave the schema to the client.
+- `notifications/cancelled` aborts the matching call. As in every host, an abort tears down the shared transport, so other calls in flight fail and the next call starts a fresh one. On stdin close, stdout error, `SIGINT`, or `SIGTERM`, the server aborts calls in flight and closes the client.
+- The server answers the `initialize` handshake of MCP 2024-11-05 through 2025-11-25. It answers `server/discover` with `-32601`, so a client that speaks both eras falls back to `initialize`.
+- Send host `claude-code` on every create, with source `session-start` (`SessionStart`), `agent-stop` (`Stop`), or `tool` (`agent_snap_create`).
+
+#### Every host
 
 - The diff tool returns the page as text that lists every file on the page with its status and line counts, then the included hunks, then the `offset` or `max_patch_bytes` to request next when the page does not finish the diff. It ends by naming the citation form from FR-14.
 - The diff tool result is Git evidence only. Hosts MUST NOT add generated summaries, rankings, or opinions to it.
@@ -265,7 +280,7 @@ The executable is `agent-snap`. Blink is the product name in documentation and p
 - The restore plan tool maps `current_tree` to the client option `currentTree` and passes an option only when the caller set it. The tool schema bounds `paths` to 1 to 100 strings and `offset` to 0 through 2147483647. The binary decides every other rule on `paths`, `offset`, and `current_tree`, and the tool lets its errors reach the host.
 - The restore plan tool result is Git evidence only. Hosts MUST NOT add generated summaries, rankings, or opinions to it.
 - The retention report tool (FR-17) returns the page as text. It lists each namespace with its worktree, counts, oldest and newest snapshot, `latest` state, and digest, and names the `offset` to request next when the page does not finish the report. It passes `offset` only when the caller set it, and bounds it in its schema to 0 through 2147483647. Its errors reach the host, so a binary that answers `-32601` shows the message of `SnapRetentionReportUnsupportedError`. It ends with the line for the person that FR-17 gives, which never tells the agent to run the drop command.
-- Neither host registers a tool or a command that deletes a snapshot ref.
+- No host registers a tool or a command that deletes a snapshot ref.
 
 ### FR-12: Snapshot lookup
 
@@ -318,6 +333,7 @@ Values this repository sends:
 | CLI `create` | none | `cli` |
 | OpenCode plugin | `opencode` | `session-start`, `session-idle`, `tool` |
 | Pi extension | `pi` | `session-start`, `agent-settled`, `tool`, `command` |
+| Claude Code plugin | `claude-code` | `session-start`, `agent-stop`, `tool` |
 
 ### FR-14: Snapshot diff
 
@@ -480,7 +496,7 @@ Interfaces:
 - CLI `restore-plan <id> [--cwd <dir>] [--path <path>]... [--offset <n>] [--current-tree <oid>]` prints one page of the restore plan object as JSON. `--path` may repeat. The command exits `0` when it prints a plan, including a plan that is not applicable, and `1` on any error.
 - `SnapClient.restorePlan(cwd, id, options?, signal?)` sends `snapshot.restore_plan` and returns the validated restore plan object (section 8.5). `options` holds `paths`, `offset`, and `currentTree`. When the binary answers `-32601`, the client rejects with an error that says the installed `agent-snap` cannot plan restores.
 - `SnapLike` gains `restorePlan`, and nothing else for restore.
-- Both hosts expose `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)` with caller cancellation support. The tool returns text that says whether the plan is applicable, lists each repository blocker and unmatched scope path, and gives the totals. It then lists every entry on the page with its action, flags, and blocker, and names the `offset` and `current_tree` to request next. It ends by saying that the plan changed nothing, and that this release cannot apply a restore.
+- Every host exposes `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)` with caller cancellation support. The tool returns text that says whether the plan is applicable, lists each repository blocker and unmatched scope path, and gives the totals. It then lists every entry on the page with its action, flags, and blocker, and names the `offset` and `current_tree` to request next. It ends by saying that the plan changed nothing, and that this release cannot apply a restore.
 - The plan tool result is Git evidence only. Hosts MUST NOT add generated summaries, rankings, or opinions to it.
 
 Errors:
@@ -613,7 +629,7 @@ Interfaces:
 - `SnapLike` gains nothing for this requirement.
 - Hosts MUST NOT log the result's `error` field. They show it only to the person who confirmed the restore, under the quoting rule of host tool text, as the CLI does.
 - Pi registers `/agent-snap-restore <id> --all` and `/agent-snap-restore <id> <path>...`. The command runs only when `ctx.mode` is `tui` and `ctx.hasUI` is true, and only while the agent is idle. It pauses automatic snapshots until it ends. An argument string without exactly `--all` or at least one path after the ID prints the usage and does nothing. It reports the reason when `confirmRestore` returns `unsupported`, and the totals when it returns `too_large_to_review`. It passes a `timeoutMs` of 10 minutes to `confirmRestore` and to `SnapClient.restore`. The `SnapClient` it receives is its own instance, separate from the one behind the `SnapLike` that tools and hooks receive.
-- OpenCode gets no restore. The restore plan tool in both hosts ends with the command that applies the plan, `agent-snap restore` in OpenCode and `/agent-snap-restore` in Pi. The command line names the scope paths only when each path holds only ASCII letters, digits, `.`, `_`, `/`, `@`, `+`, and `-` and does not start with `-`.
+- OpenCode and Claude Code get no restore. The restore plan tool in Pi and OpenCode ends with the command that applies the plan, `agent-snap restore` in OpenCode and `/agent-snap-restore` in Pi. The command line names the scope paths only when each path holds only ASCII letters, digits, `.`, `_`, `/`, `@`, `+`, and `-` and does not start with `-`.
 
 Errors:
 
@@ -680,7 +696,7 @@ Interfaces:
 - CLI `retention-report [--cwd <dir>] [--offset <n>]` prints one page of the retention report object as JSON. It exits `0` when it prints a report, and `1` on any error. It writes nothing.
 - `SnapClient.retentionReport(cwd, offset?, signal?)` sends `snapshot.retention_report` and returns the validated retention report object (section 8.7). When the binary answers `-32601`, it rejects with `SnapRetentionReportUnsupportedError`, which extends `SnapRpcError`.
 - `SnapLike` gains `retentionReport`.
-- Both hosts expose `agent_snap_retention_report(offset?, cwd?)` with caller cancellation support. The tool returns text with each namespace's fields and the value to request next. Values print under the quoting rule of host tool text. It ends with a line for the person, which says that the report changed nothing and that a person can drop one namespace from their own terminal with `agent-snap drop <namespace> --digest <digest>`. The text MUST NOT tell the agent to run that command.
+- Every host exposes `agent_snap_retention_report(offset?, cwd?)` with caller cancellation support. The tool returns text with each namespace's fields and the value to request next. Values print under the quoting rule of host tool text. It ends with a line for the person, which says that the report changed nothing and that a person can drop one namespace from their own terminal with `agent-snap drop <namespace> --digest <digest>`. The text MUST NOT tell the agent to run that command.
 - The report tool result is Git evidence only. Hosts MUST NOT add generated summaries, rankings, or opinions to it.
 
 Errors:
@@ -776,10 +792,10 @@ The command never exits `2` on purpose, because Go exits `2` on a panic. Any sta
 ## 7. Technical Architecture
 
 ```text
-OpenCode plugin ─┐
-                 ├─ TypeScript SnapClient ─ JSONL/stdin-stdout ─ Go core ─ Git plumbing
-Pi extension ────┘                                                │
-                                                                    └─ hidden refs and Git objects
+OpenCode plugin ────┐
+Pi extension ───────┼─ TypeScript SnapClient ─ JSONL/stdin-stdout ─ Go core ─ Git plumbing
+Claude Code plugin ─┘                                                │
+                                                                     └─ hidden refs and Git objects
 ```
 
 ### 7.1 Components
@@ -792,6 +808,7 @@ Pi extension ────┘                                                │
 | `packages/core` | Typed Node client, response validation, process lifecycle management, cancellation, and teardown. |
 | `packages/opencode` | OpenCode lifecycle integration and manual tools. |
 | `packages/pi` | Pi lifecycle integration, manual tools, and commands. |
+| `packages/claude-code` | Claude Code hook process, MCP tool server, and plugin manifest. |
 
 ### 7.2 Storage model
 
@@ -1237,7 +1254,7 @@ AGENT_SNAP_BIN="$PWD/bin/agent-snap" bun run pack-check
 
 ### Milestone A: Safe Capture (current)
 
-Deliver the current Go core, protocol, Node client, OpenCode adapter, and Pi extension with the safety requirements in this specification.
+Deliver the current Go core, protocol, Node client, OpenCode adapter, Pi extension, and Claude Code plugin with the safety requirements in this specification.
 
 ### Milestone B: Blink naming and distribution
 
@@ -1260,7 +1277,8 @@ Add configurable retention, garbage collection, observability, and policy contro
 These decisions need product and engineering agreement before their related milestones begin:
 
 - Settled: `refs/agent-snapshots/` remains the namespace, with no `refs/blink/` and no migration layer. See [NAMESPACE.md](NAMESPACE.md).
-- Which host environments are first-class after OpenCode and Pi Coding Agent.
+- Settled: OpenCode, Pi Coding Agent, and Claude Code are the first-class hosts. FR-11 specifies each.
+- Whether the Claude Code restore plan tool ends with the `agent-snap restore` command line once FR-16 ships, as the OpenCode tool will. Until then it keeps the FR-15 ending, and Claude Code gets no restore.
 - Whether review intelligence is local-only, host-provided, or supported by an optional service.
 - Retention defaults, storage quotas, and whether checkpoints may be explicitly exported or shared.
 - Versioning for the Blink product release. [NAMESPACE.md](NAMESPACE.md) settled the package names and the executable aliases. The packages stay `@agent-snap/*`, and the executable stays `agent-snap` with no `blink` alias.
