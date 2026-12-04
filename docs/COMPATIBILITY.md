@@ -322,6 +322,8 @@ Public surface:
 - `SnapRestorePlanUnsupportedError` (extends `SnapRpcError`, code `-32601`)
 - `SnapRetentionReportUnsupportedError` (extends `SnapRpcError`, code `-32601`)
 - `SnapProtocolError` (malformed child output)
+- `formatCreated`, `formatList`, `formatDetail`, `formatDiff`, `formatRestorePlan(plan, lastLine?)`, `formatRetentionReport`: the tool text every host returns, under the FR-11 quoting rule. `lastLine` replaces the restore plan's last line, which otherwise says that the plan changed nothing and that this release cannot apply a restore.
+- `diffPage(offset, maxPatchBytes)` and `restorePlanOptions(paths, offset, currentTree)`: build a `SnapDiffPage` and a `SnapRestorePlanOptions` from tool arguments that may be `undefined`, with only the options the caller set.
 
 `AGENT_SNAP_BIN` overrides the executable. Default timeout is **30 seconds**.
 `AbortSignal` and timeout start process-tree teardown immediately. Every
@@ -337,6 +339,10 @@ add it.
 
 Hosts depend on `SnapLike` only. They do not spawn `agent-snap` themselves
 and do not invoke Git.
+
+The text exports are additive. Pi, OpenCode, and Claude Code build their tool
+text with them. Pi and OpenCode pin `@agent-snap/core` to their own version,
+and Claude Code bundles it, so the hosts of one release print the same text.
 
 ## OpenCode plugin (`@agent-snap/opencode`)
 

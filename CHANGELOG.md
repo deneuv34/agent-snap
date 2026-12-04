@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `@agent-snap/core` exports the host tool text: `formatCreated`,
+  `formatList`, `formatDetail`, `formatDiff`, `formatRestorePlan`,
+  `formatRetentionReport`, `diffPage`, and `restorePlanOptions`. Pi,
+  OpenCode, and Claude Code import them in place of three copies, and their
+  text is unchanged. `formatRestorePlan` takes an optional last line, so a
+  host can end the plan with its own restore command. See docs/COMPATIBILITY.md.
 - Claude Code is the third host, through the new `@agent-snap/claude-code`
   plugin. A `SessionStart` hook takes a `session-start` baseline, and a
   synchronous `Stop` hook takes an `agent-stop` snapshot after every turn. A

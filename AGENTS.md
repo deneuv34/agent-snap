@@ -45,7 +45,7 @@ Claude Code plugin ─┘         │                         │
 | `cmd/agent-snap` | CLI parsing and process entry. No Git policy. |
 | `internal/protocol` | Strict JSONL parse, unknown-key rejection, dispatch, error codes. |
 | `internal/snapshot` | Repo discovery, scratch index, hidden refs, dedup, list/get, diff evidence repository. |
-| `packages/core` | Typed client, result validation, cancellation, process-tree teardown. |
+| `packages/core` | Typed client, result validation, cancellation, process-tree teardown, host tool text. |
 | `packages/opencode`, `packages/pi`, `packages/claude-code` | Host lifecycle and tools. No Git, no protocol parsing. |
 
 New capability order: spec (`docs/BLINK_SPEC.md`) → `Store` → protocol → `types` / `SnapClient` validation → CLI → host tools last.
@@ -65,7 +65,7 @@ Prioritize: safety and data-loss risk → reliability and cross-platform correct
 
 YAGNI: do not implement restore, retention/GC, or Blink renaming until that phase. Do not add a service layer, plugin framework, or generic repository for a single function.
 
-DRY: put shared rules in the owning layer (`Store` for refs, `protocol` for validation, `SnapClient` for transport). Do not extract host formatters until a third consumer exists.
+DRY: put shared rules in the owning layer (`Store` for refs, `protocol` for validation, `SnapClient` for transport, `packages/core/src/format.ts` for host tool text).
 
 One concern per change set. Do not mix product renaming, restore writes, and process-safety work.
 
