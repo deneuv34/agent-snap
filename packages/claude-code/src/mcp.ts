@@ -3,6 +3,8 @@ import { checkArguments, TOOLS } from "./tools.js"
 
 export const PLUGIN_VERSION = "0.1.0"
 
+export const MAX_LINE_BYTES = 4 * 1024 * 1024
+
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 
 const TOOL_LIST = TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))
@@ -17,7 +19,54 @@ export interface McpServerDeps {
 
 export interface McpServer {
   receive(line: string): void
+  refuseLongLine(): void
   close(): Promise<void>
+}
+
+export interface LineSplitter {
+  push(chunk: Uint8Array): void
+  end(): void
+}
+
+/** Holds at most maxBytes of a line, so a line without an end cannot grow the server's memory. */
+export function splitLines(maxBytes: number, onLine: (line: string) => void, onLongLine: () => void): LineSplitter {
+  let held: Buffer[] = []
+  let heldBytes = 0
+  let skipping = false
+  const take = (piece: Uint8Array, ended: boolean) => {
+    if (skipping) {
+      skipping = !ended
+      return
+    }
+    if (heldBytes + piece.length > maxBytes) {
+      held = []
+      heldBytes = 0
+      skipping = !ended
+      return onLongLine()
+    }
+    if (!ended) {
+      held.push(Buffer.from(piece))
+      heldBytes += piece.length
+      return
+    }
+    const line = Buffer.concat([...held, piece]).toString("utf8")
+    held = []
+    heldBytes = 0
+    onLine(line)
+  }
+  return {
+    push(chunk) {
+      let start = 0
+      for (let end = chunk.indexOf(0x0a, start); end !== -1; end = chunk.indexOf(0x0a, start)) {
+        take(chunk.subarray(start, end), true)
+        start = end + 1
+      }
+      if (start < chunk.length) take(chunk.subarray(start), false)
+    },
+    end() {
+      if (heldBytes > 0) take(new Uint8Array(0), true)
+    },
+  }
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -89,6 +138,9 @@ export function createMcpServer(deps: McpServerDeps): McpServer {
       if (method === "tools/list") return reply(requestId, { tools: TOOL_LIST })
       if (method === "tools/call") return void callTool(requestId, params)
       fail(requestId, -32601, `method not found: ${method}`)
+    },
+    refuseLongLine() {
+      fail(null, -32600, `request line exceeds ${MAX_LINE_BYTES} bytes`)
     },
     close() {
       closing ??= (async () => {

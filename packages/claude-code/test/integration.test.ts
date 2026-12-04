@@ -152,6 +152,31 @@ test("the MCP server answers every tool from the real binary over stdio and exit
   assert.equal(readFileSync(join(repo, "file.txt"), "utf8"), "edited over mcp\n")
 })
 
+test("the MCP server refuses a request line over 4 MiB without holding it and keeps serving", async () => {
+  const child = spawn(process.execPath, [entry, "mcp"], { cwd: tmpdir(), env: { ...process.env, AGENT_SNAP_BIN: "agent-snap-not-used" } })
+  const replies: string[] = []
+  const pinged = new Promise<void>((resolve) =>
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      replies.push(line)
+      if (replies.length === 2) resolve()
+    }),
+  )
+  const exited = new Promise<number | null>((resolve) => child.on("exit", resolve))
+  const chunk = Buffer.alloc(1024 * 1024, 0x20)
+  for (let i = 0; i < 5; i++) child.stdin.write(chunk)
+  child.stdin.write(`\n${JSON.stringify({ jsonrpc: "2.0", id: 7, method: "ping" })}\n`)
+  await pinged
+  assert.deepEqual(
+    replies.map((line) => JSON.parse(line)),
+    [
+      { jsonrpc: "2.0", id: null, error: { code: -32600, message: "request line exceeds 4194304 bytes" } },
+      { jsonrpc: "2.0", id: 7, result: {} },
+    ],
+  )
+  child.stdin.end()
+  assert.equal(await exited, 0)
+})
+
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   test(
     `the MCP server closes its live transport and exits 0 on ${signal}`,

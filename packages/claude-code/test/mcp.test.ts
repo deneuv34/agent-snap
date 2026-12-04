@@ -10,7 +10,7 @@ import {
   type SnapRetentionReport,
   type SnapSnapshot,
 } from "@agent-snap/core"
-import { createMcpServer, PLUGIN_VERSION } from "../src/mcp.js"
+import { createMcpServer, MAX_LINE_BYTES, PLUGIN_VERSION, splitLines } from "../src/mcp.js"
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -564,6 +564,49 @@ test("close aborts in-flight calls, closes the client once, and refuses new call
   assert.equal(h.calls.length, 1)
   assert.deepEqual(h.out, [
     { jsonrpc: "2.0", id: 2, result: { isError: true, content: [{ type: "text", text: "agent-snap MCP server is closing" }] } },
+  ])
+})
+
+function splitter(maxBytes: number) {
+  const events: string[] = []
+  const lines = splitLines(maxBytes, (line) => events.push(`line ${line}`), () => events.push("long"))
+  return { events, lines, push: (text: string | Uint8Array) => lines.push(typeof text === "string" ? Buffer.from(text) : text) }
+}
+
+test("splitLines joins lines across chunks, keeps a split UTF-8 character whole, and ends an unterminated last line", () => {
+  const s = splitter(64)
+  const word = Buffer.from("caf\u00e9")
+  s.push('{"a":')
+  s.push("1}\n\n{")
+  s.push(word.subarray(0, 4))
+  s.push(Buffer.concat([word.subarray(4), Buffer.from("}\r\nlast")]))
+  assert.deepEqual(s.events, ['line {"a":1}', "line ", "line {caf\u00e9}\r"])
+  s.lines.end()
+  assert.deepEqual(s.events.at(-1), "line last")
+  s.lines.end()
+  assert.equal(s.events.length, 4)
+})
+
+test("splitLines refuses a long line as soon as it passes the limit, and delivers the next line", () => {
+  const s = splitter(8)
+  s.push("12345678\n")
+  s.push("123456789")
+  assert.deepEqual(s.events, ["line 12345678", "long"])
+  s.push("more of the same line")
+  s.push(" and the end\nnext\n")
+  s.push("123456789\nafter\n")
+  s.lines.end()
+  assert.deepEqual(s.events, ["line 12345678", "long", "line next", "long", "line after"])
+})
+
+test("a line over the limit gets one invalid-request error with a null id", () => {
+  const h = harness()
+  const lines = splitLines(MAX_LINE_BYTES, (line) => h.server.receive(line), () => h.server.refuseLongLine())
+  lines.push(Buffer.alloc(MAX_LINE_BYTES + 1, 0x20))
+  lines.push(Buffer.from(`\n${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" })}\n`))
+  assert.deepEqual(h.out, [
+    { jsonrpc: "2.0", id: null, error: { code: -32600, message: "request line exceeds 4194304 bytes" } },
+    { jsonrpc: "2.0", id: 1, result: {} },
   ])
 })
 

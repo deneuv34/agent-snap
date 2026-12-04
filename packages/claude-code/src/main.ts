@@ -1,7 +1,6 @@
-import { createInterface } from "node:readline"
 import { SnapClient } from "@agent-snap/core"
 import { runHook } from "./hook.js"
-import { createMcpServer } from "./mcp.js"
+import { createMcpServer, MAX_LINE_BYTES, splitLines } from "./mcp.js"
 
 const log = (message: string) => process.stderr.write(`${message}\n`)
 
@@ -23,7 +22,11 @@ function serveMcp(): void {
       .catch((err: unknown) => log(`agent-snap: cleanup failed: ${err instanceof Error ? err.message : String(err)}`))
       .finally(() => process.exit(0))
   }
-  createInterface({ input: process.stdin }).on("line", (line) => server.receive(line)).on("close", shutdown)
+  const lines = splitLines(MAX_LINE_BYTES, (line) => server.receive(line), () => server.refuseLongLine())
+  process.stdin.on("data", (chunk: Buffer) => lines.push(chunk)).on("end", () => {
+    lines.end()
+    shutdown()
+  })
   process.stdout.on("error", shutdown)
   process.on("SIGINT", shutdown)
   process.on("SIGTERM", shutdown)
