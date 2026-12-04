@@ -41,6 +41,7 @@ Normal Git commits are not sufficient for this purpose: committing affects the u
 - Look up one snapshot by identifier and inspect its commit, tree, parent, and changed paths.
 - Compare two snapshots and page through their changed files and hunks.
 - Preview a restore of all or selected paths, one page at a time, without writing anything. FR-15 specifies this. The Store, protocol, client, CLI, and both hosts build the plan.
+- Report every snapshot namespace in the repository without writing anything (FR-17), and drop one whole namespace from the CLI after a person types a code on the terminal (FR-18).
 - Record which host integration and which event or action asked for each snapshot.
 - Expose a CLI and a long-running JSONL protocol server.
 - Provide a type-safe TypeScript client for the Go core.
@@ -51,7 +52,7 @@ Normal Git commits are not sufficient for this purpose: committing affects the u
 ### 4.2 Planned capabilities (not implemented)
 
 - Confirm a restore, require its safety backup, and apply it. FR-15 specifies the backup rule, and FR-16 specifies the confirmation and the write. Phase 5 builds them.
-- Retention and garbage-collection policy.
+- Selective retention by age or count. It waits for an operator decision under gate `g-retention-scope` (FR-17).
 - Blink naming beyond documentation and package descriptions. [NAMESPACE.md](NAMESPACE.md) keeps every shipped name and lists what a later rename needs.
 
 ### 4.3 Non-goals for the MVP
@@ -199,6 +200,7 @@ The executable is `agent-snap`. Blink is the product name in documentation and p
 | `diff <from> <to> [--cwd <dir>] [--offset <n>] [--max-patch-bytes <n>]` | Print one page of the diff result object (FR-14) as JSON. `--offset` takes an integer from 0 through 2147483647, and `--max-patch-bytes` an integer from 1024 through 1048576. |
 | `restore-plan <id> [--cwd <dir>] [--path <path>]... [--offset <n>] [--current-tree <oid>]` | Print one page of the restore plan object (FR-15) as JSON. `--path` may repeat, and with none the plan covers the whole tree. `--offset` takes an integer from 0 through 2147483647 and needs `--current-tree` when above 0. `--current-tree` takes a lowercase object ID. The command exits `0` when it prints a plan, including a plan that is not applicable, and `1` on any error. It writes nothing. |
 | `retention-report [--cwd <dir>] [--offset <n>]` | Print one page of the retention report object (FR-17) as JSON. `--offset` takes an integer from 0 through 2147483647. The command exits `0` when it prints a report and `1` on any error. It writes nothing. |
+| `drop <namespace> --digest <hex> [--cwd <dir>]` | Delete every ref of one snapshot namespace after a person types the code that the prompt prints on the terminal, and print the drop result object (FR-18) as JSON. It exits `0` when the namespace was dropped, `4` when nothing was deleted, `3` when refs may be gone, and `1` on a failure before Git starts. |
 | `ping` | Print protocol status and version JSON. |
 | `version` | Print the version string. |
 | `serve` | Process newline-delimited JSON requests on standard input and emit one JSON response per request on standard output. |
@@ -695,7 +697,7 @@ Errors:
 
 ### FR-18: Namespace drop
 
-**Status:** The Store's drop, `Store.Drop`, is built, and only tests call it. Nothing in this release deletes a snapshot ref. The CLI `drop` is specified, not built. [`RETENTION.md`](RETENTION.md) records the design and the landing order.
+**Status:** Built. `Store.Drop` and the CLI `drop` ship, and no JSONL method deletes a ref. It refuses on Windows. [`RETENTION.md`](RETENTION.md) records the design, its evidence, and the landing order.
 
 A drop deletes every ref of one snapshot namespace, after a person confirmed it on a terminal. With the namespace's refs gone, `git gc --prune=now` frees its objects.
 
@@ -710,7 +712,7 @@ Sequence. A drop MUST run these steps in this order:
 
 1. Parse the arguments. Bad arguments exit `1`. Then send `SIGINT`, `SIGTERM`, `SIGHUP`, and `SIGQUIT` to a buffered channel. Only the CLI's main flow reads that channel. No other goroutine exits the process or prints a result.
 2. Refuse on Windows with exit `1`. Refuse with exit `1` and `drop needs git 2.30 or later` when `git version` is older.
-3. Check that standard input, standard output, and standard error are each the controlling terminal, and open the controlling terminal. When a check fails, print that a drop needs a terminal and exit `4`.
+3. Check that standard input, standard output, and standard error are each the controlling terminal, and open the controlling terminal. A stream passes when `ioctl` answers `TIOCGWINSZ`, which only a terminal answers, and `TIOCGPGRP`, which a terminal answers only when it is the caller's controlling terminal. `TIOCGPGRP` alone does not do, because macOS also answers it on a pipe. When a check fails, print that a drop needs a terminal and exit `4`.
 4. Resolve the repository and read the namespace as FR-17 reads it. A namespace with no ref and no symbolic `latest` exits `1` with `snapshot namespace not found`. A namespace with a broken ref exits `1` with `namespace holds a ref that Git cannot read: <ref>`. When its digest differs from `--digest`, print `namespace changed since the report` and exit `4`. When it holds more than 10001 refs, print `namespace holds more than 10001 refs` and the runbook's by-hand commands, and exit `4`.
 5. Make a code of six lowercase hex digits from `crypto/rand`. Print the prompt and the code to the terminal. Wait for one line from the terminal and for the signal channel together. A signal in the channel, before or during the wait, declines. Only the code confirms. Any other line, an empty line, or the end of input declines. A decline prints that nothing was deleted and exits `4`.
 6. Take the restore lock (below). Read the namespace again. When its digest differs from `--digest`, print `namespace changed since the report` and exit `4`.
@@ -788,7 +790,7 @@ Pi extension ────┘                                                │
 | --- | --- |
 | `cmd/agent-snap` | User-facing CLI and process entrypoint. |
 | `internal/protocol` | Strict JSONL request parsing, parameter validation, dispatch, and JSON-RPC-style errors. |
-| `internal/snapshot` | Repository discovery, scratch-index snapshot construction, hidden-ref persistence, deduplication, listing, lookup, diff, restore plans, and retention reports. |
+| `internal/snapshot` | Repository discovery, scratch-index snapshot construction, hidden-ref persistence, deduplication, listing, lookup, diff, restore plans, retention reports, and the namespace drop. |
 | `packages/core` | Typed Node client, response validation, process lifecycle management, cancellation, and teardown. |
 | `packages/opencode` | OpenCode lifecycle integration and manual tools. |
 | `packages/pi` | Pi lifecycle integration, manual tools, and commands. |

@@ -19,6 +19,8 @@ that decision, with install and rollback steps.
 
 1. A Go core (`cmd/agent-snap`) exposes `create` / `list` / `get` / `diff` / `restore-plan` / `retention-report` / `ping` as
    direct JSON commands and a long-running JSONL `serve` mode on stdin/stdout.
+   A person can drop one snapshot namespace from a terminal with `drop`, which
+   no JSONL method, client, or host tool can reach.
 2. Thin TypeScript adapters launch and reuse the Go subprocess:
    - `@agent-snap/opencode` — an OpenCode plugin (baseline at
      `session.created`, coalesced snapshot at `session.idle`, plus
@@ -81,6 +83,7 @@ agent-snap list --cwd /path/to/repo --limit 10                # prints {"snapsho
 agent-snap diff <from-id> <to-id> --cwd /path/to/repo         # prints one diff page
 agent-snap restore-plan <id> --cwd /path/to/repo              # prints one restore plan page, writes nothing
 agent-snap retention-report --cwd /path/to/repo               # prints one page of snapshot namespaces, writes nothing
+agent-snap drop <namespace> --digest <digest> --cwd /path/to/repo  # asks for a typed code, then deletes that namespace's refs
 agent-snap ping                                               # {"status":"ok","version":...}
 agent-snap version
 agent-snap serve                                              # JSONL server on stdin/stdout
@@ -185,8 +188,30 @@ nothing, and it deletes nothing.
 Both hosts expose the report as `agent_snap_retention_report(offset?, cwd?)`.
 The tool is read-only and returns one page as text. It names the `offset` to
 request next. It ends with a line for the person, who can drop a namespace from
-their own terminal. Neither host has a tool that deletes, and the `drop`
-command that line names is not built in this release.
+their own terminal. Neither host has a tool that deletes.
+
+`agent-snap drop <namespace> --digest <digest> [--cwd <dir>]` deletes every
+ref of one namespace, with the namespace and digest from a report. Standard
+input, output, and error must each be your terminal. The prompt shows the
+namespace, its worktree, its counts, and a code of six hex digits from `crypto/rand`,
+and only that code typed on the terminal confirms. Before Git starts, the drop
+writes every ref it will delete, with its object ID, to a record under your
+user cache directory, `agent-snap/drops/`. One
+`git update-ref --no-deref --stdin` transaction then deletes the refs, each
+only while it holds the value that the drop read, and the command prints the
+drop result object (section 8.8) as JSON. It exits `0` when the namespace was
+dropped, `4` when nothing was deleted, `3` when refs may be gone, and `1` on a
+failure before Git starts. It refuses while a restore holds the worktree's
+restore lock, on Windows, and on Git older than 2.30. See FR-18 in
+[`docs/BLINK_SPEC.md`](docs/BLINK_SPEC.md) and the runbook in
+[`docs/DIAGNOSTICS.md`](docs/DIAGNOSTICS.md).
+
+Snapshots chain, so `latest` reaches every snapshot of its timeline, and only
+a whole drop followed by `git gc --prune=now` frees a namespace's objects.
+A snapshot of text edits costs about 0.5 KiB once packed. `git pack-refs --all`
+speeds up `list` and an unchanged create in a long timeline.
+[`docs/RETENTION.md`](docs/RETENTION.md) records what a snapshot costs on disk
+and how a dropped namespace can come back from its record.
 
 Both hosts expose the plan as `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)`.
 The tool is read-only and returns one page as text. It names the `offset` and
@@ -308,7 +333,8 @@ AGENT_SNAP_BIN="$PWD/bin/agent-snap" bun run pack-check    # bun pm pack, npm in
   operation that needs careful safety work (backup of current tree, staged
   vs. unstaged preservation, conflict handling, dry-run). Planned as a
   separate, fully safety-tested release.
-- Snapshot garbage collection / retention policy.
+- Selective retention by age or count. It waits for an operator decision,
+  because deleting items while `latest` stays frees no disk.
 
 ## License
 
