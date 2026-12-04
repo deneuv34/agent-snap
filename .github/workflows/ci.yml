@@ -45,7 +45,7 @@ jobs:
           path: bin/agent-snap*
 
   git-floor:
-    name: Restore suite on the Git floor (Linux, Git 2.30)
+    name: Restore and drop suites on the Git floor (Linux, Git 2.30)
     runs-on: ubuntu-latest
     env:
       GIT_FLOOR: "2.30.2"
@@ -71,8 +71,8 @@ jobs:
           echo "$RUNNER_TEMP/git-floor/bin" >> "$GITHUB_PATH"
       - name: the floor Git is the one the tests run
         run: git --version | grep -q "^git version 2\.30\."
-      - name: restore suite
-        run: go test ./internal/snapshot/ -run '^(TestRestore|TestPlan|TestCheckGitVersion|TestTreeIDMatchesGitWriteTree|TestUnsafePathMatchesGitOracle|TestCreateAndPlanNeverTakeTheRestoreSettings)' -count=1 -timeout 20m
+      - name: restore and drop suites
+        run: go test ./internal/snapshot/ -run '^(TestRestore|TestPlan|TestCheckGitVersion|TestTreeIDMatchesGitWriteTree|TestUnsafePathMatchesGitOracle|TestCreateAndPlanNeverTakeTheRestoreSettings|TestDrop|TestCheckDropSupport|TestRunbookCommands)' -count=1 -timeout 20m
 
   bun:
     name: TypeScript adapters on Bun (${{ matrix.os }})

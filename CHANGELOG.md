@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- The Store has a namespace drop, `Store.Drop` (FR-18), the first code in
+  Blink that deletes snapshot refs. It reads one namespace as the retention
+  report does, refuses a digest that differs from the report's, takes the
+  worktree's restore lock, and writes the whole transaction to a record file
+  in the user cache directory before Git starts. One
+  `git update-ref --no-deref --stdin` transaction then deletes every ref of the
+  namespace, each only while it holds the value that the drop read. Git runs in
+  a new session with no cancellable context. The drop reports `dropped`,
+  `refused`, or `unknown` from Git's exit status and a read of the refs after
+  Git exits. Nothing calls it yet. No `serve` method, CLI command, client
+  method, or host tool reaches it, so no release deletes a snapshot ref. It
+  refuses on Windows. The Linux CI job on Git 2.30 runs its tests.
 - The Store has a restore, `Store.Restore` (FR-16), the first code in Blink
   that writes working-tree files. It runs the eleven steps of
   `docs/RESTORE.md`. A restore whose write stops part way reports each planned
