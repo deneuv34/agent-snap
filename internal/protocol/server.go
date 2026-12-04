@@ -43,6 +43,9 @@ const (
 	CodeInternalError    = -32603
 	CodeSnapshotNotFound = -32001
 	CodeStalePlan        = -32002
+	CodeNotApplicable    = -32003
+	CodeRestoreMismatch  = -32004
+	CodeRestoreBusy      = -32005
 )
 
 // Serve returns only after the request in flight when ctx ends has seen the
@@ -429,15 +432,31 @@ func planRestore(ctx context.Context, params map[string]any) (any, *Error) {
 		return nil, &Error{Code: CodeInternalError, Message: err.Error()}
 	}
 	plan, err := store.PlanRestore(ctx, id, snapshot.PlanQuery{Scope: scope, Offset: offset, CurrentTree: currentTree})
-	switch {
-	case errors.Is(err, snapshot.ErrNotFound):
-		return nil, &Error{Code: CodeSnapshotNotFound, Message: err.Error()}
-	case errors.Is(err, snapshot.ErrStale):
-		return nil, &Error{Code: CodeStalePlan, Message: err.Error()}
-	case err != nil:
-		return nil, &Error{Code: CodeInternalError, Message: err.Error()}
+	if err != nil {
+		return nil, storeError(err)
 	}
 	return plan, nil
+}
+
+var storeErrorCodes = []struct {
+	err  error
+	code int
+}{
+	{snapshot.ErrNotFound, CodeSnapshotNotFound},
+	{snapshot.ErrStale, CodeStalePlan},
+	{snapshot.ErrNotApplicable, CodeNotApplicable},
+	{snapshot.ErrBackupMismatch, CodeRestoreMismatch},
+	{snapshot.ErrResultMismatch, CodeRestoreMismatch},
+	{snapshot.ErrRestoreBusy, CodeRestoreBusy},
+}
+
+func storeError(err error) *Error {
+	for _, row := range storeErrorCodes {
+		if errors.Is(err, row.err) {
+			return &Error{Code: row.code, Message: err.Error()}
+		}
+	}
+	return &Error{Code: CodeInternalError, Message: err.Error()}
 }
 
 func reportRetention(ctx context.Context, params map[string]any) (any, *Error) {
