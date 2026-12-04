@@ -56,10 +56,16 @@ func TestDropRefusesAnUnknownNamespace(t *testing.T) {
 		makeSnapshots(t, dir, store, 1)
 		git(t, dir, "symbolic-ref", latestOf("00000000000000a2"), "refs/heads/ghost")
 
-		for _, ns := range []string{"00000000000000a1", "00000000000000a2"} {
-			_, err := store.Drop(context.Background(), ns, strings.Repeat("0", 64), confirmDrop, goAhead)
-			if !errors.Is(err, ErrNamespaceNotFound) {
-				t.Errorf("%s: want ErrNamespaceNotFound, got %v", ns, err)
+		for _, c := range []struct {
+			ns   string
+			want error
+		}{{"00000000000000a1", ErrNamespaceNotFound}, {"00000000000000a2", ErrNamespaceNotFound}} {
+			if c.ns == "00000000000000a2" && danglingSymrefIsBroken() {
+				c.want = ErrBrokenRef
+			}
+			_, err := store.Drop(context.Background(), c.ns, strings.Repeat("0", 64), confirmDrop, goAhead)
+			if !errors.Is(err, c.want) {
+				t.Errorf("%s: want %v, got %v", c.ns, c.want, err)
 			}
 		}
 	})

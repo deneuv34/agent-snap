@@ -13,8 +13,33 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
+
+// danglingSymrefIsBroken reports whether this Git's for-each-ref warns about a
+// symbolic ref whose target does not exist. Git 2.30 does, so the drop reads
+// such a ref as broken and refuses its namespace. Git 2.54 skips it silently.
+var danglingSymrefIsBroken = sync.OnceValue(func() bool {
+	dir, err := os.MkdirTemp("", "agent-snap-dangling-")
+	if err != nil {
+		return false
+	}
+	defer os.RemoveAll(dir)
+	run := func(args ...string) ([]byte, error) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir, cmd.Env = dir, sanitizedEnv()
+		return cmd.CombinedOutput()
+	}
+	if _, err := run("init", "-q"); err != nil {
+		return false
+	}
+	if _, err := run("symbolic-ref", "refs/probe/latest", "refs/heads/ghost"); err != nil {
+		return false
+	}
+	out, _ := run("for-each-ref", "refs/probe/")
+	return strings.Contains(string(out), "ignoring broken ref")
+})
 
 func replace[T any](t *testing.T, target *T, value T) {
 	t.Helper()
@@ -255,30 +280,31 @@ func TestDropEachLatestState(t *testing.T) {
 	useDropCache(t)
 	const ns = "00000000000000c1"
 	states := []struct {
-		name   string
-		listed int
-		plant  func(t *testing.T, dir string, commits []string)
+		name     string
+		listed   int
+		dangling bool
+		plant    func(t *testing.T, dir string, commits []string)
 	}{
-		{"missing", 2, func(t *testing.T, dir string, commits []string) {}},
-		{"a blob", 3, func(t *testing.T, dir string, commits []string) {
+		{"missing", 2, false, func(t *testing.T, dir string, commits []string) {}},
+		{"a blob", 3, false, func(t *testing.T, dir string, commits []string) {
 			blob := filepath.Join(t.TempDir(), "blob")
 			if err := os.WriteFile(blob, []byte("not a commit\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			plant(t, dir, latestOf(ns), git(t, dir, "hash-object", "-w", blob))
 		}},
-		{"a symbolic ref", 3, func(t *testing.T, dir string, commits []string) {
+		{"a symbolic ref", 3, false, func(t *testing.T, dir string, commits []string) {
 			git(t, dir, "symbolic-ref", latestOf(ns), "refs/heads/main")
 		}},
-		{"a dangling symbolic ref", 3, func(t *testing.T, dir string, commits []string) {
+		{"a dangling symbolic ref", 3, true, func(t *testing.T, dir string, commits []string) {
 			git(t, dir, "symbolic-ref", latestOf(ns), "refs/heads/ghost")
 		}},
-		{"a missing object", 3, func(t *testing.T, dir string, commits []string) {
+		{"a missing object", 3, false, func(t *testing.T, dir string, commits []string) {
 			gone := commitOf(t, dir, "gone")
 			plant(t, dir, latestOf(ns), gone)
 			removeLooseObject(t, dir, gone)
 		}},
-		{"a symbolic item", 4, func(t *testing.T, dir string, commits []string) {
+		{"a symbolic item", 4, false, func(t *testing.T, dir string, commits []string) {
 			plant(t, dir, latestOf(ns), commits[0])
 			git(t, dir, "symbolic-ref", itemRef(ns, 3, commits[0]), "refs/heads/main")
 		}},
@@ -289,6 +315,12 @@ func TestDropEachLatestState(t *testing.T) {
 				store := newStore(t, dir)
 				state.plant(t, dir, plantNamespace(t, dir, ns, 2))
 				main := refValue(t, dir, "refs/heads/main")
+				if state.dangling && danglingSymrefIsBroken() {
+					if _, err := dropNamespace(t, store, ns); !errors.Is(err, ErrBrokenRef) || len(namespaceRefs(t, dir, ns)) != 2 {
+						t.Fatalf("want a refusal of the broken latest with nothing deleted, got %v", err)
+					}
+					return
+				}
 
 				result := mustDrop(t, store, ns)
 

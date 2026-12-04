@@ -81,7 +81,11 @@ func TestRunbookCommands(t *testing.T) {
 			t.Run(target, func(t *testing.T) {
 				eachConfig(t, false, func(t *testing.T, dir string) {
 					store := newStore(t, dir)
-					items, _ := plantPrecious(t, dir, target)
+					dropped := target
+					if target == "refs/heads/ghost" && danglingSymrefIsBroken() {
+						dropped = "refs/heads/precious"
+					}
+					items, _ := plantPrecious(t, dir, dropped)
 					record := mustDrop(t, store, ns).Record
 					git(t, dir, "symbolic-ref", latestOf(ns), target)
 					before := branches(t, dir)
