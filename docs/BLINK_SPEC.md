@@ -201,7 +201,8 @@ The executable is `agent-snap`. Blink is the product name in documentation and p
 | `retention-report [--cwd <dir>] [--offset <n>]` | Print one page of the retention report object (FR-17) as JSON. `--offset` takes an integer from 0 through 2147483647. The command exits `0` when it prints a report and `1` on any error. It writes nothing. |
 | `ping` | Print protocol status and version JSON. |
 | `version` | Print the version string. |
-| `serve` | Process newline-delimited JSON requests on standard input and emit one JSON response per request on standard output. |
+| `serve` | Process newline-delimited JSON requests on standard input and emit one JSON response per request on standard output. It takes no arguments, and it answers `snapshot.restore` with `-32601`. |
+| `serve --restore` | The one-shot restore entry (FR-16). It reads requests and writes responses as `serve` does, and dispatches only `ping` and `snapshot.restore`. The binary accepts it only as that exact argument list. `serve -restore`, `serve --restore=1`, `serve --restore x`, `serve --restore --restore`, and `serve x` fail with status `1` before the binary reads input. It answers `ping`, answers the first `snapshot.restore`, and exits `0`. No option, environment variable, or configuration selects it. Only `SnapClient.restore` is meant to start it, and that method is not built. |
 
 ### FR-9: JSONL protocol
 
@@ -211,12 +212,15 @@ The executable is `agent-snap`. Blink is the product name in documentation and p
 - The maximum input line size is 4 MiB.
 - An error message that carries Git's standard error keeps only its last 8 KiB. When Git printed more, the kept text starts with `[<n> earlier bytes of standard error omitted]`.
 - Supported methods are `ping`, `snapshot.create`, `snapshot.list`, `snapshot.get`, `snapshot.diff`, `snapshot.restore_plan`, and `snapshot.retention_report`.
-- No method deletes a snapshot ref (FR-18). A test in `internal/protocol` fails when the dispatcher gains a method, or the package uses a Store method, that its two closed lists do not hold.
+- `agent-snap serve --restore` has its own closed set, `ping` and `snapshot.restore` (FR-16). It answers every other method with `-32601` and keeps reading. It reads lines as `serve` does, with the 4 MiB limit and the request key checks below, and every request line that it reads gets an answer. A cancel never ends its loop. The loop ends after it answers one `snapshot.restore`, or at the end of input once the request in flight has answered. Its `ping` takes an optional `cwd` and adds `restore` to the result. FR-16 gives the rules.
+- `agent-snap serve` answers `snapshot.restore` with `-32601`, as it answers any unknown method.
+- No method deletes a snapshot ref (FR-18). A test in `internal/protocol` fails when either dispatcher gains a method, or the package uses a Store method or calls a function of the `snapshot` package, that its closed lists do not hold.
 - Unknown methods return code `-32601`.
 - Malformed JSON returns `-32700`; invalid parameters return `-32602`; internal operation failures return `-32603`; a well-formed snapshot identifier with no snapshot in the worktree namespace returns `-32001`, for `snapshot.get`, for either side of `snapshot.diff`, and for the `id` of `snapshot.restore_plan`.
 - A `snapshot.restore_plan` request whose `current_tree` the working tree no longer captures to returns `-32002` (FR-15).
+- `snapshot.restore` returns `-32001` for a `snapshot` or `backup` with no snapshot in the namespace and `-32002` for a stale tree (FR-16). It returns `-32003` for a plan that is not applicable, `-32004` for values that come from different plans or backups, and `-32005` while another restore holds the worktree's lock. Each of the three codes names a different next step. FR-16 lists their messages. An error response means that the request wrote nothing.
 - A request holds only the keys `id`, `method`, and `params`, compared exactly, so `METHOD` is an unknown key. Any other key MUST return `-32602` with the message `unknown request key: <key>`. The response carries the request's `id` when the request has that key. When several keys are unknown, the message names the first in byte order. The server checks the keys before it looks up the method. The method does not run, and an unknown key beside an unknown method returns `-32602`.
-- Parameter validation MUST reject unknown keys, missing `cwd`, blank `cwd`, malformed types, invalid list limits, malformed snapshot identifiers, invalid origin values, reasons that end with an origin paragraph (FR-13), a diff `offset` or `max_patch_bytes` outside its range (FR-14), restore plan `paths`, `offset`, and `current_tree` values that break FR-15, and a retention report `offset` outside its range (FR-17). The server rejects every invalid `paths` value, and never reads one as a plan of the whole tree.
+- Parameter validation MUST reject unknown keys, missing `cwd`, blank `cwd`, malformed types, invalid list limits, malformed snapshot identifiers, invalid origin values, reasons that end with an origin paragraph (FR-13), a diff `offset` or `max_patch_bytes` outside its range (FR-14), restore plan `paths`, `offset`, and `current_tree` values that break FR-15, a retention report `offset` outside its range (FR-17), and `snapshot.restore` values that break FR-16. The server rejects every invalid `paths` value, and never reads one as a plan or a restore of the whole tree.
 
 ### FR-10: TypeScript client
 
@@ -504,7 +508,7 @@ Errors:
 
 ### FR-16: Restore
 
-**Status:** The Store's restore, `Store.Restore`, is built, and only tests call it. Nothing in this release dispatches `snapshot.restore`, and no command writes the working tree. The `serve --restore` entry, the TypeScript client, `confirmRestore`, the CLI `restore`, and the Pi command are specified, not built. [`RESTORE.md`](RESTORE.md) records the design, its evidence, and the order of the pull requests that build it. Each of those pull requests adds its layer to FR-8 through FR-11 and section 7.1.
+**Status:** The Store's restore, `Store.Restore`, and the `serve --restore` entry that dispatches `snapshot.restore` are built. The entry answers `ping` and one `snapshot.restore`, and then exits. No client, CLI command, or host reaches it yet, so no tool or hook in this release calls it. The TypeScript client, `confirmRestore`, the CLI `restore`, and the Pi command are specified, not built. A program that runs `agent-snap serve --restore` itself can apply a restore, as a program with a shell can already run Git. [`RESTORE.md`](RESTORE.md) records the design, its evidence, and the order of the pull requests that build it. Each of those pull requests adds its layer to FR-8 through FR-11 and section 7.1.
 
 A restore applies one restore plan to the working tree after a person confirmed it. It writes working-tree files only.
 
@@ -787,8 +791,8 @@ Pi extension ────┘                                                │
 | Component | Responsibility |
 | --- | --- |
 | `cmd/agent-snap` | User-facing CLI and process entrypoint. |
-| `internal/protocol` | Strict JSONL request parsing, parameter validation, dispatch, and JSON-RPC-style errors. |
-| `internal/snapshot` | Repository discovery, scratch-index snapshot construction, hidden-ref persistence, deduplication, listing, lookup, diff, restore plans, and retention reports. |
+| `internal/protocol` | Strict JSONL request parsing, parameter validation, dispatch, and JSON-RPC-style errors. The shared server and the one-shot restore entry each have their own closed dispatcher. |
+| `internal/snapshot` | Repository discovery, scratch-index snapshot construction, hidden-ref persistence, deduplication, listing, lookup, diff, restore plans, restores, and retention reports. |
 | `packages/core` | Typed Node client, response validation, process lifecycle management, cancellation, and teardown. |
 | `packages/opencode` | OpenCode lifecycle integration and manual tools. |
 | `packages/pi` | Pi lifecycle integration, manual tools, and commands. |
@@ -1180,7 +1184,7 @@ The CLI checks its own result before it prints it, and exits `3` when a check fa
 
 ## 10. Restore Release Requirements (Future)
 
-Restore writes are excluded from the current executable and protocol. [`RESTORE.md`](RESTORE.md) is the design, and it records the Phase 5 design review. FR-15 specifies the read-only plan and the safety backup. FR-16 specifies the confirmed write, which is not built. The write may be introduced only when all of these acceptance requirements are designed and tested:
+Restore writes are excluded from the shared `serve` protocol, every CLI command, and every host. Only `serve --restore` reaches the Store's restore, and nothing in this release calls it. [`RESTORE.md`](RESTORE.md) is the design, and it records the Phase 5 design review. FR-15 specifies the read-only plan and the safety backup. FR-16 specifies the confirmed write, whose client, confirmation, CLI command, and host command are not built. The write may be introduced only when all of these acceptance requirements are designed and tested:
 
 1. **Explicit selection:** restore requires an exact snapshot identifier and, for partial restore, an explicit path allow-list, as FR-15 defines them.
 2. **Preflight:** Blink computes the FR-15 plan again immediately before writing, and refuses when it is not applicable or no longer matches the plan the user saw. FR-16 steps 3 to 8 do this.
