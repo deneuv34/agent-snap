@@ -41,6 +41,7 @@ Normal Git commits are not sufficient for this purpose: committing affects the u
 - Look up one snapshot by identifier and inspect its commit, tree, parent, and changed paths.
 - Compare two snapshots and page through their changed files and hunks.
 - Preview a restore of all or selected paths, one page at a time, without writing anything. FR-15 specifies this. The Store, protocol, client, CLI, and every host build the plan.
+- Report every snapshot namespace in the repository without writing anything (FR-17), and drop one whole namespace from the CLI after a person types a code on the terminal (FR-18).
 - Record which host integration and which event or action asked for each snapshot.
 - Expose a CLI and a long-running JSONL protocol server.
 - Provide a type-safe TypeScript client for the Go core.
@@ -51,7 +52,7 @@ Normal Git commits are not sufficient for this purpose: committing affects the u
 ### 4.2 Planned capabilities (not implemented)
 
 - Confirm a restore, require its safety backup, and apply it. FR-15 specifies the backup rule, and FR-16 specifies the confirmation and the write. Phase 5 builds them.
-- Retention and garbage-collection policy.
+- Selective retention by age or count. It waits for an operator decision under gate `g-retention-scope` (FR-17).
 - Blink naming beyond documentation and package descriptions. [NAMESPACE.md](NAMESPACE.md) keeps every shipped name and lists what a later rename needs.
 
 ### 4.3 Non-goals for the MVP
@@ -199,9 +200,11 @@ The executable is `agent-snap`. Blink is the product name in documentation and p
 | `diff <from> <to> [--cwd <dir>] [--offset <n>] [--max-patch-bytes <n>]` | Print one page of the diff result object (FR-14) as JSON. `--offset` takes an integer from 0 through 2147483647, and `--max-patch-bytes` an integer from 1024 through 1048576. |
 | `restore-plan <id> [--cwd <dir>] [--path <path>]... [--offset <n>] [--current-tree <oid>]` | Print one page of the restore plan object (FR-15) as JSON. `--path` may repeat, and with none the plan covers the whole tree. `--offset` takes an integer from 0 through 2147483647 and needs `--current-tree` when above 0. `--current-tree` takes a lowercase object ID. The command exits `0` when it prints a plan, including a plan that is not applicable, and `1` on any error. It writes nothing. |
 | `retention-report [--cwd <dir>] [--offset <n>]` | Print one page of the retention report object (FR-17) as JSON. `--offset` takes an integer from 0 through 2147483647. The command exits `0` when it prints a report and `1` on any error. It writes nothing. |
+| `drop <namespace> --digest <hex> [--cwd <dir>]` | Delete every ref of one snapshot namespace after a person types the code that the prompt prints on the terminal, and print the drop result object (FR-18) as JSON. It exits `0` when the namespace was dropped, `4` when nothing was deleted, `3` when refs may be gone, and `1` on a failure before Git starts. |
 | `ping` | Print protocol status and version JSON. |
 | `version` | Print the version string. |
-| `serve` | Process newline-delimited JSON requests on standard input and emit one JSON response per request on standard output. |
+| `serve` | Process newline-delimited JSON requests on standard input and emit one JSON response per request on standard output. It takes no arguments, and it answers `snapshot.restore` with `-32601`. |
+| `serve --restore` | The one-shot restore entry (FR-16). It reads requests and writes responses as `serve` does, and dispatches only `ping` and `snapshot.restore`. The binary accepts it only as that exact argument list. `serve -restore`, `serve --restore=1`, `serve --restore x`, `serve --restore --restore`, and `serve x` fail with status `1` before the binary reads input. It answers `ping`, answers the first `snapshot.restore`, and exits `0`. No option, environment variable, or configuration selects it. Only `SnapClient.restore` is meant to start it, and that method is not built. |
 
 ### FR-9: JSONL protocol
 
@@ -211,12 +214,15 @@ The executable is `agent-snap`. Blink is the product name in documentation and p
 - The maximum input line size is 4 MiB.
 - An error message that carries Git's standard error keeps only its last 8 KiB. When Git printed more, the kept text starts with `[<n> earlier bytes of standard error omitted]`.
 - Supported methods are `ping`, `snapshot.create`, `snapshot.list`, `snapshot.get`, `snapshot.diff`, `snapshot.restore_plan`, and `snapshot.retention_report`.
-- No method deletes a snapshot ref (FR-18). A test in `internal/protocol` fails when the dispatcher gains a method, or the package uses a Store method, that its two closed lists do not hold.
+- `agent-snap serve --restore` has its own closed set, `ping` and `snapshot.restore` (FR-16). It answers every other method with `-32601` and keeps reading. It reads lines as `serve` does, with the 4 MiB limit and the request key checks below, and every line that it takes before a `snapshot.restore` gets an answer. After it takes a `snapshot.restore`, the entry reads and discards every later line until the end of input, so that the end of input still cancels the restore before its write, and it answers none of them. A cancel never ends its loop. The loop ends after it answers one `snapshot.restore`, or at the end of input once the request in flight has answered. Its `ping` takes an optional `cwd` and adds `restore` to the result. FR-16 gives the rules.
+- `agent-snap serve` answers `snapshot.restore` with `-32601`, as it answers any unknown method.
+- No method deletes a snapshot ref (FR-18). A test in `internal/protocol` fails when either dispatcher gains a method, or the package uses a Store method or calls a function of the `snapshot` package, that its closed lists do not hold.
 - Unknown methods return code `-32601`.
 - Malformed JSON returns `-32700`; invalid parameters return `-32602`; internal operation failures return `-32603`; a well-formed snapshot identifier with no snapshot in the worktree namespace returns `-32001`, for `snapshot.get`, for either side of `snapshot.diff`, and for the `id` of `snapshot.restore_plan`.
 - A `snapshot.restore_plan` request whose `current_tree` the working tree no longer captures to returns `-32002` (FR-15).
+- `snapshot.restore` returns `-32001` for a `snapshot` or `backup` with no snapshot in the namespace and `-32002` for a stale tree (FR-16). It returns `-32003` for a plan that is not applicable, `-32004` for values that come from different plans or backups, and `-32005` while another restore holds the worktree's lock. Each of the three codes names a different next step. FR-16 lists their messages. An error response means that the request wrote nothing.
 - A request holds only the keys `id`, `method`, and `params`, compared exactly, so `METHOD` is an unknown key. Any other key MUST return `-32602` with the message `unknown request key: <key>`. The response carries the request's `id` when the request has that key. When several keys are unknown, the message names the first in byte order. The server checks the keys before it looks up the method. The method does not run, and an unknown key beside an unknown method returns `-32602`.
-- Parameter validation MUST reject unknown keys, missing `cwd`, blank `cwd`, malformed types, invalid list limits, malformed snapshot identifiers, invalid origin values, reasons that end with an origin paragraph (FR-13), a diff `offset` or `max_patch_bytes` outside its range (FR-14), restore plan `paths`, `offset`, and `current_tree` values that break FR-15, and a retention report `offset` outside its range (FR-17). The server rejects every invalid `paths` value, and never reads one as a plan of the whole tree.
+- Parameter validation MUST reject unknown keys, missing `cwd`, blank `cwd`, malformed types, invalid list limits, malformed snapshot identifiers, invalid origin values, reasons that end with an origin paragraph (FR-13), a diff `offset` or `max_patch_bytes` outside its range (FR-14), restore plan `paths`, `offset`, and `current_tree` values that break FR-15, a retention report `offset` outside its range (FR-17), and `snapshot.restore` values that break FR-16. The server rejects every invalid `paths` value, and never reads one as a plan or a restore of the whole tree.
 
 ### FR-10: TypeScript client
 
@@ -521,7 +527,7 @@ Errors:
 
 ### FR-16: Restore
 
-**Status:** The Store's restore, `Store.Restore`, is built, and only tests call it. Nothing in this release dispatches `snapshot.restore`, and no command writes the working tree. The `serve --restore` entry, the TypeScript client, `confirmRestore`, the CLI `restore`, and the Pi command are specified, not built. [`RESTORE.md`](RESTORE.md) records the design, its evidence, and the order of the pull requests that build it. Each of those pull requests adds its layer to FR-8 through FR-11 and section 7.1.
+**Status:** The Store's restore, `Store.Restore`, and the `serve --restore` entry that dispatches `snapshot.restore` are built. The entry answers `ping` and one `snapshot.restore`, and then exits. No client, CLI command, or host reaches it yet, so no tool or hook in this release calls it. The TypeScript client, `confirmRestore`, the CLI `restore`, and the Pi command are specified, not built. A program that runs `agent-snap serve --restore` itself can apply a restore, as a program with a shell can already run Git. [`RESTORE.md`](RESTORE.md) records the design, its evidence, and the order of the pull requests that build it. Each of those pull requests adds its layer to FR-8 through FR-11 and section 7.1.
 
 A restore applies one restore plan to the working tree after a person confirmed it. It writes working-tree files only.
 
@@ -532,7 +538,7 @@ Entry:
 3. The CLI `restore` command runs the restore in its own process and never starts `serve --restore`.
 4. No option, environment variable, or configuration selects the restore entry.
 5. The `ping` result of `serve --restore` adds `restore`. It is `supported`, or the message that step 1 or step 2 would refuse with. That `ping` takes an optional `cwd`. With it, `restore` also reports a lock file that is not a regular file with one link, and `restore needs a file system that records change times`, from the check of step 4. That check opens the lock file as step 4 does and sets its modification time back, but takes no lock and writes no lock line. It can therefore set the time back while a restore holds the lock, and step 4 takes T from the change time for that reason. It MUST run on a context that the end of standard input does not cancel. A signal still cancels it, and `restore` then holds `restore cancelled before the write`.
-6. In `serve --restore`, `SIGINT`, `SIGTERM`, and the end of standard input cancel the request context and MUST NOT end the read loop. The end of input cancels a `snapshot.restore` in flight and MUST NOT cancel a `ping`. The loop ends after it answers one `snapshot.restore`, or at the end of input once the request in flight has answered. Every line that it reads gets an answer.
+6. In `serve --restore`, `SIGINT`, `SIGTERM`, and the end of standard input cancel the request context and MUST NOT end the read loop. The end of input cancels a `snapshot.restore` in flight and MUST NOT cancel a `ping`. The loop ends after it answers one `snapshot.restore`, or at the end of input once the request in flight has answered. Every line that it takes before a `snapshot.restore` gets an answer. After it takes a `snapshot.restore`, the entry reads and discards every later line until the end of input, so that the end of input still cancels the restore before its write, and it answers none of them.
 
 Request:
 
@@ -677,7 +683,7 @@ Reading:
 - The report types each listed `latest` with one `git cat-file --batch-check`, which prints `missing` for an object the repository does not have. It runs with lazy fetch off, so a partial clone never fetches into the real object store.
 - A namespace is the 16 lowercase hex digits after `refs/agent-snapshots/` and before the next `/`. A ref under `refs/agent-snapshots/` whose path does not have that form belongs to no namespace. The report counts it in `totals.other` and lists it nowhere.
 - The report covers each namespace under which the read lists a ref or names a broken ref, and each namespace that a current worktree maps to and whose `latest` is a symbolic ref.
-- For each covered namespace whose `latest` the read did not list and did not name as broken, the report reads `latest` with `git symbolic-ref -q`. `for-each-ref` skips a symbolic ref whose target does not exist. Exit 0 means a symbolic `latest`, exit 1 means none, and any other exit means a broken `latest`.
+- For each covered namespace whose `latest` the read did not list and did not name as broken, the report reads `latest` with `git symbolic-ref -q`. `for-each-ref` skips a symbolic ref whose target does not exist. Exit 0 means a symbolic `latest`, exit 1 means none, and any other exit means a broken `latest`. Git 2.30 instead prints `warning: ignoring broken ref <ref>` for such a ref, so there it counts as a broken ref, and a drop refuses its namespace.
 - A worktree maps to the namespace of its absolute Git directory (FR-4). G is what `git rev-parse --absolute-git-dir` prints in `cwd`. When `G/commondir` exists, the common Git directory C is its content, joined to G when it is relative, cleaned, and with symbolic links resolved. Otherwise C is G. The main worktree maps to the namespace of C, and each entry under `C/worktrees/` maps to the namespace of `C/worktrees/<entry>`.
 - The main worktree's path is the first `worktree` line of `git worktree list --porcelain`. A linked worktree's path is the directory of the path in its entry's `gitdir` file, joined to the entry directory when it is relative. The report reads at most 4096 bytes of that file, and only when it is a regular file. When it cannot read the path, the namespace maps with no path. Git's `worktree list` waits on an entry whose `gitdir` is not a regular file, so the report then skips that command and gives the main worktree no path. The main worktree has no path either when its record does not continue with a `HEAD` or `bare` line.
 - A report MUST NOT write the index, refs, objects, `HEAD`, configuration, or working-tree files, or any file in the Git directory.
@@ -712,7 +718,7 @@ Errors:
 
 ### FR-18: Namespace drop
 
-**Status:** Specified, not built. Nothing in this release deletes a snapshot ref. [`RETENTION.md`](RETENTION.md) records the design and the landing order.
+**Status:** Built. `Store.Drop` and the CLI `drop` ship, and no JSONL method deletes a ref. It refuses on Windows. [`RETENTION.md`](RETENTION.md) records the design, its evidence, and the landing order.
 
 A drop deletes every ref of one snapshot namespace, after a person confirmed it on a terminal. With the namespace's refs gone, `git gc --prune=now` frees its objects.
 
@@ -727,13 +733,13 @@ Sequence. A drop MUST run these steps in this order:
 
 1. Parse the arguments. Bad arguments exit `1`. Then send `SIGINT`, `SIGTERM`, `SIGHUP`, and `SIGQUIT` to a buffered channel. Only the CLI's main flow reads that channel. No other goroutine exits the process or prints a result.
 2. Refuse on Windows with exit `1`. Refuse with exit `1` and `drop needs git 2.30 or later` when `git version` is older.
-3. Check that standard input, standard output, and standard error are each the controlling terminal, and open the controlling terminal. When a check fails, print that a drop needs a terminal and exit `4`.
+3. Check that standard input, standard output, and standard error are each the controlling terminal, and open the controlling terminal. A stream passes when `ioctl` answers `TIOCGWINSZ`, which only a terminal answers, and `TIOCGPGRP`, which a terminal answers only when it is the caller's controlling terminal. `TIOCGPGRP` alone does not do, because macOS also answers it on a pipe. When a check fails, print that a drop needs a terminal and exit `4`.
 4. Resolve the repository and read the namespace as FR-17 reads it. A namespace with no ref and no symbolic `latest` exits `1` with `snapshot namespace not found`. A namespace with a broken ref exits `1` with `namespace holds a ref that Git cannot read: <ref>`. When its digest differs from `--digest`, print `namespace changed since the report` and exit `4`. When it holds more than 10001 refs, print `namespace holds more than 10001 refs` and the runbook's by-hand commands, and exit `4`.
 5. Make a code of six lowercase hex digits from `crypto/rand`. Print the prompt and the code to the terminal. Wait for one line from the terminal and for the signal channel together. A signal in the channel, before or during the wait, declines. Only the code confirms. Any other line, an empty line, or the end of input declines. A decline prints that nothing was deleted and exits `4`.
 6. Take the restore lock (below). Read the namespace again. When its digest differs from `--digest`, print `namespace changed since the report` and exit `4`.
 7. Read the signal channel once without waiting. A signal found there declines, prints that nothing was deleted, and exits `4`. This read is the last point that declines. The signal channel stays registered until the CLI exits, and no step reads it again, so every later stop signal is caught and discarded.
 8. Write the transaction to the record file (below), and sync the file and its directory. Create the two stream files and the empty hooks directory beside it, and list the configured hooks as FR-3 does. On any failure, exit `1`.
-9. Run `git -c core.filesRefLockTimeout=1000 update-ref --no-deref --stdin` in its own process group, with no context that can cancel it. Its standard input is the record file's descriptor from step 8, read from its start, and its standard output and standard error are the two stream files. It inherits the restore lock's descriptor, and no other child does. Wait for it to exit.
+9. Run `git -c core.filesRefLockTimeout=1000 update-ref --no-deref --stdin` in a new session, as FR-16 starts its write, so that it has its own process group and no controlling terminal. No context can cancel it. Its standard input is the record file's descriptor from step 8, read from its start, and its standard output and standard error are the two stream files. It inherits the restore lock's descriptor, and no other child does. Wait for it to exit.
 10. Read the namespace again with the reads of FR-17. This read has none of step 4's refusals. It decides each listed ref's state, and a failed read makes the outcome `unknown`. Then end the restore lock with `LOCK_UN`, print a summary to the terminal, and print the drop result object (section 8.8) to standard output.
 
 Steps 2 to 6 run on the CLI's context, which ends on the first `SIGINT` or `SIGTERM`. A read in step 4 or 6 that fails after that context ended declines with exit `4`. `SIGHUP` and `SIGQUIT` wait in the channel until step 5 or step 7. Steps 7 to 10 run on a context that cannot be cancelled. The CLI never ignores a stop signal, so step 9's Git starts with the default action for each.
@@ -752,7 +758,7 @@ Transaction. The record file holds `start`, one line for each ref that step 6 re
 
 Record:
 
-- The record is `<user cache directory>/agent-snap/drops/<UTC time>-<namespace>.txt`, where the user cache directory is Go's `os.UserCacheDir`. The Store creates the directory with mode 0700 and refuses one that is not a directory the user owns with mode 0700. It creates the file exclusively with mode 0600, and refuses a path inside the worktree as the FR-3 scratch rules refuse one.
+- The record is `<user cache directory>/agent-snap/drops/<UTC time>-<namespace>.txt`, where the user cache directory is Go's `os.UserCacheDir`. The time is the time of step 5 in the layout of a snapshot identifier's time, such as `20261104T120000.123456789Z`, so two drops in one second get two records. The Store creates the directory with mode 0700 and refuses one that is not a directory the user owns with mode 0700. It creates the file exclusively with mode 0600, and refuses a path inside the worktree as the FR-3 scratch rules refuse one.
 - Beside the record, with its name up to `.txt`, the Store creates `<name>.out` and `<name>.err` exclusively with mode 0600 for Git's standard output and standard error, and `<name>.hooks`, the empty hooks directory, with mode 0700.
 - The record holds only ref names, object IDs, and the transaction commands. Blink never removes the record, the stream files, or the hooks directory.
 - The prompt and the result name the record. A person recreates the dropped refs from it, one ref at a time, while their objects exist. A plain `git gc` can remove them at once when their pack is older than `gc.pruneExpire`.
@@ -769,7 +775,7 @@ Outcome. Step 10 puts each listed ref, which is each `delete` line, in one of th
 
 - `dropped` when Git exited 0 and no listed ref is `unchanged`.
 - `refused` when Git did not exit 0 and no listed ref is `absent`.
-- `unknown` in every other case, including a failed step-10 read.
+- `unknown` in every other case, including a failed step-10 read. After a failed step-10 read, `unchanged`, `changed`, and `absent` are 0 and `left` is absent, because no state was read.
 - A `refused` outcome can follow a deleted `latest` in one case. Git is killed during its commit after it deleted `latest` and before it deleted any item, and a create writes a new `latest` before step 10 reads it.
 - `error` holds Git's standard error, cut to its first 4096 bytes and repaired as FR-14 repairs text. It is present exactly when Git did not exit 0.
 
@@ -804,8 +810,8 @@ Claude Code plugin ─┘                                                │
 | Component | Responsibility |
 | --- | --- |
 | `cmd/agent-snap` | User-facing CLI and process entrypoint. |
-| `internal/protocol` | Strict JSONL request parsing, parameter validation, dispatch, and JSON-RPC-style errors. |
-| `internal/snapshot` | Repository discovery, scratch-index snapshot construction, hidden-ref persistence, deduplication, listing, lookup, diff, restore plans, and retention reports. |
+| `internal/protocol` | Strict JSONL request parsing, parameter validation, dispatch, and JSON-RPC-style errors. The shared server and the one-shot restore entry each have their own closed dispatcher. |
+| `internal/snapshot` | Repository discovery, scratch-index snapshot construction, hidden-ref persistence, deduplication, listing, lookup, diff, restore plans, restores, retention reports, and the namespace drop. |
 | `packages/core` | Typed Node client, response validation, process lifecycle management, cancellation, and teardown. |
 | `packages/opencode` | OpenCode lifecycle integration and manual tools. |
 | `packages/pi` | Pi lifecycle integration, manual tools, and commands. |
@@ -1159,7 +1165,7 @@ Printed by the CLI `drop` command (FR-18) to standard output. No JSONL method re
   "outcome": "dropped",
   "namespace": "8d5f19d9c5ed5d2f",
   "digest": "9e8d7c6b...",
-  "record": "/home/dev/.cache/agent-snap/drops/20261104T120000Z-8d5f19d9c5ed5d2f.txt",
+  "record": "/home/dev/.cache/agent-snap/drops/20261104T120000.123456789Z-8d5f19d9c5ed5d2f.txt",
   "git_exit": 0,
   "totals": {"listed": 2, "unchanged": 0, "changed": 0, "absent": 2}
 }
@@ -1180,7 +1186,7 @@ Printed by the CLI `drop` command (FR-18) to standard output. No JSONL method re
 
 The CLI checks its own result before it prints it, and exits `3` when a check fails:
 
-- `unchanged` plus `changed` plus `absent` equals `listed`. Exactly one of `git_exit` and `git_signal` is present.
+- `unchanged` plus `changed` plus `absent` equals `listed`, or the outcome is `unknown` and all three are 0. Exactly one of `git_exit` and `git_signal` is present.
 - `outcome` is `dropped` only when `git_exit` is 0 and `unchanged` is 0, and `refused` only when `git_exit` is not 0 and `absent` is 0.
 
 ## 9. Safety and Reliability Requirements
@@ -1198,7 +1204,7 @@ The CLI checks its own result before it prints it, and exits `3` when a check fa
 
 ## 10. Restore Release Requirements (Future)
 
-Restore writes are excluded from the current executable and protocol. [`RESTORE.md`](RESTORE.md) is the design, and it records the Phase 5 design review. FR-15 specifies the read-only plan and the safety backup. FR-16 specifies the confirmed write, which is not built. The write may be introduced only when all of these acceptance requirements are designed and tested:
+Restore writes are excluded from the shared `serve` protocol, every CLI command, and every host. Only `serve --restore` reaches the Store's restore, and nothing in this release calls it. [`RESTORE.md`](RESTORE.md) is the design, and it records the Phase 5 design review. FR-15 specifies the read-only plan and the safety backup. FR-16 specifies the confirmed write, whose client, confirmation, CLI command, and host command are not built. The write may be introduced only when all of these acceptance requirements are designed and tested:
 
 1. **Explicit selection:** restore requires an exact snapshot identifier and, for partial restore, an explicit path allow-list, as FR-15 defines them.
 2. **Preflight:** Blink computes the FR-15 plan again immediately before writing, and refuses when it is not applicable or no longer matches the plan the user saw. FR-16 steps 3 to 8 do this.

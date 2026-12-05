@@ -10,3 +10,7 @@ func (s *Store) Restore(_ context.Context, req RestoreRequest, _ func(RestoreSta
 	}
 	return ErrRestoreUnsupported
 }
+
+func CheckRestoreMachine(context.Context) error { return ErrRestoreUnsupported }
+
+func (s *Store) CheckRestoreSupport() error { return ErrRestoreUnsupported }

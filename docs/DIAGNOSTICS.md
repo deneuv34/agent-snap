@@ -6,11 +6,12 @@ secrets, or full file listings.
 
 ## What is safe to record
 
-- Operation (`create`, `list`, `diff`, `restore-plan`, `retention-report`, `ping`, `close`, teardown)
+- Operation (`create`, `list`, `diff`, `restore-plan`, `retention-report`, `drop`, `ping`, `serve --restore`, `close`, teardown)
 - JSON-RPC error code and the error message returned by the core
 - Repository *existence* / "not a git repository", never file bodies
 - Snapshot id, commit id, reason string, `reused`, origin `source` and `host`
 - A retention report's namespaces, counts, digests, and worktree paths
+- A drop's result and record: ref names, object IDs, counts, and Git's status and message
 - Process id, process-group id, `taskkill` exit status, timeout duration
 - Host event name (`session.created`, `agent_settled`, …)
 - Binary path (`AGENT_SNAP_BIN`) and protocol version
@@ -61,7 +62,19 @@ the stderr was longer, it starts with
 | `agent-snap binary does not accept snapshot origin; refusing to send it a reason that ends like an origin paragraph` | 0.1.0 binary, and a reason containing `\n\nAgent-Snap-` | Upgrade the binary, or use a different reason. |
 | JSON-RPC `-32001` | The `snapshot.get` or `snapshot.restore_plan` id, or either `snapshot.diff` side, does not exist in this worktree. Diff checks `from` first. | Take ids from `snapshot.list` for the same `cwd`. Ids from another worktree do not resolve. |
 | JSON-RPC `-32002` | A `snapshot.restore_plan` request carried a `current_tree` that the working tree no longer captures to | The working tree changed between pages. Request the first page again without `current_tree` and use the new value. The method only plans and changes nothing. |
-| JSON-RPC `-32601` | Unknown method, or `snapshot.diff`, `snapshot.restore_plan`, or `snapshot.retention_report` sent to a binary that predates it | Only `ping`, `snapshot.create`, `snapshot.list`, `snapshot.get`, `snapshot.diff`, `snapshot.restore_plan`, `snapshot.retention_report` exist. No method deletes a ref. Upgrade the binary if the diff tool gets `-32601`. `SnapClient`, the CLI, and `agent_snap_restore_plan` call `snapshot.restore_plan`. |
+| JSON-RPC `-32002` from `snapshot.restore`: `working tree changed since the plan`, `a planned file changed during the restore`, or `repository configuration changed during the restore` | The working tree, a planned file's recorded time, or the repository configuration moved between the plan and the write | Nothing was written. Plan again, record a new backup, and ask the person again. |
+| JSON-RPC `-32003` `restore plan is not applicable` from `snapshot.restore` | The plan that the core recomputed has a blocker, for example an ignored file that appeared at a path the restore would create, a nested repository, or a skip-worktree path | Nothing was written. Run `restore-plan` for the same snapshot and scope, read its blockers, and change the repository state or the scope before the next attempt. |
+| JSON-RPC `-32004` `backup does not match current_tree` or `restore plan does not match result_tree` from `snapshot.restore` | The request mixes values from different plans or backups. A whole-tree `result_tree` that is not the snapshot's tree, or a scoped one sent without its `paths`, gives the second message. | Nothing was written. Plan again with the same snapshot and scope, record a backup, and send the five values of that one plan together. |
+| JSON-RPC `-32005` `another restore is running in this worktree: <holder>` from `snapshot.restore` | Another process holds the worktree's restore lock. `<holder>` is `core <pid>`, `write <pgid>`, `check <pgid>`, or `unknown`. | Nothing was written. Wait until that restore ends, then plan again. The holder line is a hint for a person, and no code acts on it. Never delete the lock file, `<git dir>/agent-snap-restore.lock`. Deleting it while a restore holds the lock lets a second restore start. |
+| JSON-RPC `-32603` `restore cancelled before the write` from `snapshot.restore` | `SIGINT`, `SIGTERM`, or the end of standard input cancelled the request before the write started | Nothing was written. Send the restore again if the person still wants it. |
+| JSON-RPC `-32603` `restore is not supported on Windows yet` or `restore is not supported on <os>` | The core refuses to restore on this system | Restore on macOS or Linux. The same text shows in the `restore` field of the `ping` from `serve --restore`. |
+| JSON-RPC `-32603` `restore needs git 2.30 or later` | `git version` reports an older Git | Upgrade Git. The same text shows in the `restore` field of `ping`. |
+| JSON-RPC `-32603` `restore needs the git directory and the restored files on one file system` | A planned path sits on another device than the Git directory's lock file | Nothing was written. Keep the Git directory and the worktree on one file system, or restore a scope that stays on one. |
+| JSON-RPC `-32603` `restore needs a file system that records change times` | After the core set the lock file's modification time back, its change time did not move, as on FAT32 and exFAT | Nothing was written. Move the repository to a file system that records change times. The same text shows in the `restore` field of `ping` with a `cwd`. |
+| JSON-RPC `-32603` beginning `open restore lock:` or `restore lock … is not a regular file with one link`, or the `restore` field of `ping` with the same text | `<git dir>/agent-snap-restore.lock` is a symbolic link, a hard link, or another file that is not a regular file with one link | Nothing was written. The core never writes through such a file, and refuses every restore until it is a regular file with one link. Decide who put it there before anyone moves it, and never move it while a restore may be running. |
+| `ping` from `serve --restore` has a `restore` that is not `supported` | The message names why this binary cannot restore, on this machine and, with `cwd`, in this worktree | Act on the message, as in the rows above. The ping writes no lock line and takes no lock. |
+| `agent-snap: command "serve" takes no arguments or exactly --restore` | `serve` got another argument list, such as `-restore`, `--restore=1`, or `--restore x` | Run `agent-snap serve` or `agent-snap serve --restore`. The binary fails before it reads input. |
+| JSON-RPC `-32601` | Unknown method, or `snapshot.diff`, `snapshot.restore_plan`, or `snapshot.retention_report` sent to a binary that predates it, or `snapshot.restore` sent to `serve` | Only `ping`, `snapshot.create`, `snapshot.list`, `snapshot.get`, `snapshot.diff`, `snapshot.restore_plan`, `snapshot.retention_report` exist on `serve`. No method deletes a ref. `agent-snap serve --restore` alone dispatches `snapshot.restore`, and it answers every method but `ping` and `snapshot.restore` with `-32601`. Upgrade the binary if the diff tool gets `-32601`. `SnapClient`, the CLI, and `agent_snap_restore_plan` call `snapshot.restore_plan`. |
 | `SnapProtocolError` | Child wrote a non-conforming line | Treat as a transport bug. Discard the payload; do not forward it to the host. |
 | `SnapProtocolError` beginning `snapshot.restore_plan result` | The binary and the client disagree about the restore plan | Report it as a bug with the Git and `agent-snap` versions. Do not attach the plan. |
 | `SnapProtocolError` beginning `snapshot.retention_report result` | The binary and the client disagree about the retention report | Report it as a bug with the Git and `agent-snap` versions. |
@@ -77,6 +90,51 @@ the stderr was longer, it starts with
 A failed create must not leave an unobserved checkpoint. If the client
 timed out or aborted, assume teardown started and do not trust a late
 stdout snapshot.
+
+## Namespace drop
+
+`agent-snap drop <namespace> --digest <digest>` deletes every ref of one
+snapshot namespace after a person types the code that the prompt printed on
+the terminal (FR-18). Run every command below in a worktree of the repository.
+A drop's record, `<user cache directory>/agent-snap/drops/<time>-<namespace>.txt`,
+lists every ref the drop deleted with its object ID. It holds no file content.
+
+Exit status: `0` dropped, `1` failed before Git started, `4` nothing was
+deleted, `3` refs may be gone. Each exit-`4` refusal before Git ends with
+`Nothing was deleted.` Any other status, a death by signal included,
+also means that refs may be gone.
+
+**Check that no Git process runs.** Run `lsof -a -d cwd -c git -c agent-snap`
+and compare the last column with the paths that `git worktree list` prints. A
+line whose path is one of them, or inside one, is a live process in this
+repository. Close OpenCode and Pi sessions in the repository first. The check
+is a heuristic. It misses a Git process whose working directory is a separate
+Git directory, such as one made with `--separate-git-dir` or a submodule's
+`.git/modules/...`, and a tool that is not named `git`, such as one built on
+libgit2.
+
+| Symptom | Likely cause | What to check |
+| --- | --- | --- |
+| `a drop needs a terminal as standard input, standard output, and standard error` (exit `4`) | Standard input, output, or error is not the controlling terminal, as when an agent's shell tool runs the command | Run `agent-snap drop` from your own terminal. Nothing was deleted. |
+| `drop declined` (exit `4`) | The line did not match the code, input ended, or a stop signal arrived before Git started | Run the command again and type the code it prints. Nothing was deleted. |
+| `namespace changed since the report` (exit `4`) | A create or another change moved the namespace after the report | Run `agent-snap retention-report` again, and drop with its new digest. Nothing was deleted. |
+| `a restore is running in the worktree` (exit `4`) | A restore holds the restore lock of the worktree that maps to the namespace | Wait for the restore to end, then run the report again. Nothing was deleted. |
+| `snapshot namespace not found` (exit `1`) | The namespace holds no ref | Take the namespace from `agent-snap retention-report`. Nothing was deleted. |
+| `namespace holds a ref that Git cannot read: <ref>` (exit `1`) | The ref's file holds no object ID, or Git rejects its name. No Git command deletes such a ref. On Git 2.30, a symbolic `latest` whose target does not exist reads this way too | Check that no Git process runs. Then run `rm "$(cd "$(git rev-parse --git-common-dir)" && pwd -P)/<ref>"`, and run the report again. Nothing was deleted. |
+| `git gc` fails with `fatal: bad object refs/agent-snapshots/...` | A ref under `refs/agent-snapshots/` holds no object ID, or Git rejects its name | Run the report. The namespace that shows `broken` above 0 holds it, and a drop of that namespace names the ref. Remove it as the row above says, and run `git gc` again. |
+| `namespace holds more than 10001 refs` (exit `4`) | The drop refuses a transaction larger than any measured one | The message prints two commands that have none of the drop's checks. Keep the file they write outside every worktree, as the record. Never leave out `--no-deref`. Nothing was deleted. |
+| `drop needs git 2.30 or later` (exit `1`) | `git version` is older than 2.30 | Upgrade Git. Nothing was deleted. |
+| Outcome `refused` (exit `4`) | Git refused the transaction, and nothing was deleted. `error` holds Git's message | A `but expected` or `reference already exists` on `latest` means that a create ran. Run the report again. When the result has `git_signal`, Git died and may have left lock files, so follow the row for files left after a killed drop. In one rare case, a kill of Git during its commit and a create right after it, a `refused` drop deleted `latest`, and the record still names it. |
+| Outcome `unknown` (exit `3`) | Refs may be gone. Git did not exit `0` and a listed ref is absent, or the read after Git failed | Run the report to see what is left, and keep the record. `left` lists the listed refs that the read after Git found. |
+| `Unable to create '<path>.lock': File exists`, `unable to create file <path>/packed-refs.new: File exists`, or, on reftable, `cannot lock references` after a killed drop | Git died while it held its locks | Check that no Git process runs. Then run `C="$(cd "$(git rev-parse --git-common-dir)" && pwd -P)" && find "$C/refs/agent-snapshots/<namespace>" -name '*.lock' -type f -delete; rm -f "$C/packed-refs.lock" "$C/packed-refs.new" "$C/reftable/tables.list.lock"`, and run the report again. Never run it while a Git process runs. |
+| Recovery after a drop | The record lists each dropped ref with its object ID | Run the loop below on the record. Each ref comes back while its object exists. `latest` comes back only when no create has written a new one. A plain `git gc` can remove the objects at once when their pack is older than `gc.pruneExpire`. |
+| A dangling symbolic item ref | `git fsck` names it, and no listing shows it | Delete it with `git update-ref --no-deref -d <ref>`. |
+| Large repositories | A long timeline slows ref scans | Run `git pack-refs --all` for faster `list` and unchanged creates. A drop followed by `git gc --prune=now` frees a namespace's objects. Deleting items never frees anything while `latest` stays. |
+
+```sh
+sed -n 's/^delete \(refs\/agent-snapshots\/[0-9a-f]\{16\}\/[^ ]*\) \([0-9a-f]\{40,64\}\)$/\1 \2/p' <record> |
+while read -r ref oid; do git update-ref --no-deref "$ref" "$oid" "" || echo "not recovered: $ref"; done
+```
 
 ## Teardown failures
 

@@ -28,12 +28,15 @@ Executable name: `agent-snap`.
 | `diff <from> <to> [--cwd <dir>] [--offset <n>] [--max-patch-bytes <n>]` | Print one page of the diff result object. `--offset` is 0 through 2147483647 and `--max-patch-bytes` is 1024 through 1048576. |
 | `restore-plan <id> [--cwd <dir>] [--path <path>]... [--offset <n>] [--current-tree <oid>]` | Print one page of the restore plan object. `--path` may repeat, and with none the plan covers the whole tree. `--offset` is 0 through 2147483647 and needs `--current-tree` when above 0. `--current-tree` is a lowercase object ID. It exits `0` when it prints a plan, including one that is not applicable. A missing snapshot fails with `snapshot not found: <id>`, and a `--current-tree` the working tree no longer captures to fails with `working tree changed since the plan`. Both exit `1`. It writes nothing. |
 | `retention-report [--cwd <dir>] [--offset <n>]` | Print one page of the retention report object, at most 100 namespaces. `--offset` is 0 through 2147483647. It exits `0` when it prints a report and `1` on any error. It writes nothing. |
+| `drop <namespace> --digest <hex> [--cwd <dir>]` | Delete every ref of one snapshot namespace after a person types the code that the prompt prints on the controlling terminal, and print the drop result object. `<namespace>` is 16 and `--digest` 64 lowercase hex digits, both from a retention report. It has no option that confirms for the person. It exits `0` when the namespace was dropped, `4` when nothing was deleted, `3` when refs may be gone, and `1` on a failure before Git starts. It refuses on Windows and on Git older than 2.30. |
 | `ping` | Print `{"status":"ok","version":"<version>"}`. |
 | `version` | Print the version string and a newline. |
-| `serve` | JSONL server on stdin/stdout. Takes no arguments. |
+| `serve` | JSONL server on stdin/stdout. Takes no arguments. It answers `snapshot.restore` with `-32601`. |
+| `serve --restore` | One-shot JSONL server that dispatches only `ping` and `snapshot.restore`. Accepted only as that exact argument list. Any other list after `serve` fails with status `1` before the binary reads input. Exits `0` after one answered `snapshot.restore`, or at the end of input. See [The restore entry](#the-restore-entry). |
 
 Missing `--cwd` defaults to the process working directory. CLI failures print
-`agent-snap: <error>` on stderr and exit `1`. They are not JSON-RPC errors.
+`agent-snap: <error>` on stderr and exit `1`, except that `drop` exits by the
+codes in the table above. They are not JSON-RPC errors.
 
 ## JSONL protocol
 
@@ -87,10 +90,56 @@ checked before the repository is resolved, and it resolves only inside the
 | `-32602` | Invalid params (unknown key, missing/blank `cwd`, bad types, bad `limit`, malformed snapshot `id`, `from`, or `to`, bad diff `offset` or `max_patch_bytes`, bad restore plan `paths`, `offset`, or `current_tree`, `offset` above 0 without `current_tree`, bad retention report `offset`, invalid origin value, a reason that contains a NUL byte or ends with an origin paragraph) |
 | `-32603` | Internal error (repository resolution, Git, scratch index or evidence repository, ref update, tampered snapshot ref, missing object, a diff that fails its integrity check, a retention report read whose standard error it cannot count) |
 | `-32001` | Snapshot not found: a well-formed `id`, `from`, or `to` with no snapshot in this worktree |
-| `-32002` | Stale restore plan: `snapshot.restore_plan` got a `current_tree` that the working tree no longer captures to |
+| `-32002` | Stale restore plan: `snapshot.restore_plan` got a `current_tree` that the working tree no longer captures to. `serve --restore` also uses it for the same stale tree, for a planned file that changed during the restore, and for a configuration change during the restore. |
+| `-32003` | `serve --restore` only: the restore plan that the core recomputed is not applicable |
+| `-32004` | `serve --restore` only: the backup's tree differs from `current_tree`, or the recomputed result tree differs from `result_tree` |
+| `-32005` | `serve --restore` only: another restore holds the worktree's lock |
 
 Error messages name the operation. They must not include working-tree file
 contents.
+
+### The restore entry
+
+`agent-snap serve --restore` is the only entry that dispatches
+`snapshot.restore`. No `SnapClient` method, CLI command, or host tool calls it
+in this release. It reads requests and writes responses as `serve` does, with the
+same request key checks and the same 4 MiB line limit, and it dispatches only
+these methods:
+
+| Method | Params | Result |
+| --- | --- | --- |
+| `ping` | `cwd?` | `{"status":"ok","version":"<version>","restore":"<support>"}` |
+| `snapshot.restore` | `cwd`, `snapshot`, `current_tree`, `result_tree`, `backup`, `paths?` | restore result object |
+
+`<support>` is `supported`, or the message that the restore would refuse with:
+`restore is not supported on Windows yet`, `restore needs git 2.30 or later`, or
+a Git failure. With `cwd`, it also reports a repository lookup failure, a lock
+file that is not a regular file with one link, and
+`restore needs a file system that records change times`. A signal that cancels
+the check gives `restore cancelled before the write`. The check writes no lock
+line and takes no lock. It creates the lock file when it does not exist.
+
+`snapshot.restore` checks every param before it runs Git. `snapshot` and
+`backup` are snapshot ids, `current_tree` and `result_tree` are lowercase object
+IDs of 40 or 64 digits, and `paths` follows the restore plan's rules. The server
+never reads an invalid `paths` as the whole tree. An error response means that
+the request wrote nothing. Once the write has started, the answer is a result
+for every outcome, `applied`, `already_applied`, `stopped`, and `unknown`.
+
+The loop answers every line that it takes before a `snapshot.restore`. It answers every method other
+than these two with `-32601`. A signal and the end of standard input cancel a
+restore that has not reached its write, and a request that it reads after a
+cancel answers `-32603` `restore cancelled before the write`. The loop ends
+after the answer to one `snapshot.restore`, or at the end of input once the
+request in flight has answered. After it takes a `snapshot.restore`, the entry
+reads and discards every later line until the end of input, so that the end of
+input still cancels the restore before its write, and it answers none of them.
+A write that fails because standard output is closed ends it with an error and
+status `1`, after the restore ended its lock.
+
+A binary that predates the entry rejects `serve --restore` as an argument error
+and exits before it answers. Method names, the `restore` field, and codes
+`-32003` to `-32005` stay as shipped under the policy below.
 
 ### Snapshot object
 
@@ -194,6 +243,22 @@ Mixed versions: a binary without `snapshot.retention_report` answers `-32601`.
 from the repository and does not need the method. The host tools call it
 through `SnapClient`, so they need a binary that answers it.
 
+### Drop result object
+
+Printed by the CLI `drop` command to standard output. No JSONL method returns
+it. FR-18 and section 8.8 of [`BLINK_SPEC.md`](BLINK_SPEC.md) define every field
+and rule.
+
+| Field | Type | When present |
+| --- | --- | --- |
+| `outcome` | `dropped`, `refused`, or `unknown` | always |
+| `namespace`, `digest`, `record` | string | always |
+| `git_exit` | integer | when Git exited with a status |
+| `git_signal` | string, such as `SIGKILL` | when a signal ended Git |
+| `totals` | `{listed, unchanged, changed, absent}` | always |
+| `left` | array of ref names | when `outcome` is `unknown` and the read after Git found a listed ref |
+| `error` | string, Git's standard error cut to 4096 bytes | when Git did not exit `0` |
+
 ### Snapshot origin
 
 `source` names what asked for a snapshot and `host` names the integration that
@@ -245,6 +310,12 @@ a deletion the new snapshot's parent is `HEAD`. One create sends at most 32
 such transactions, then fails with `-32603`. A held snapshot ref lock fails the
 create after 1 s on both ref backends. A Git that does not know
 `reftable.lockTimeout` ignores it and waits for its own reftable lock timeout.
+
+The CLI `drop` deletes every ref under one `refs/agent-snapshots/<namespace>/`,
+and no ref outside it. No JSONL method deletes a ref. A binary built before
+#62 that is creating a snapshot while a drop deletes `latest` fails that one
+create with `unable to resolve reference`. The next create starts a new chain
+on `HEAD`, and a current binary retries at once.
 
 ### Replace refs and `core.worktree`
 

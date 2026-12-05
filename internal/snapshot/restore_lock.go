@@ -59,7 +59,7 @@ func (s *Store) restoreLockPath() string {
 
 func (s *Store) lockRestore() (*restoreLock, error) {
 	path := s.restoreLockPath()
-	f, err := openLockFile(path)
+	f, err := openLockFile(path, os.O_RDWR)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +148,7 @@ func (l *restoreLock) unlock() error {
 // file system without taking the lock or writing a line, so it can run while
 // a restore holds the lock. It sets the lock file's modification time back.
 func (s *Store) CheckRestoreSupport() error {
-	f, err := openLockFile(s.restoreLockPath())
+	f, err := openLockFile(s.restoreLockPath(), os.O_RDWR)
 	if err != nil {
 		return err
 	}
@@ -162,8 +162,8 @@ func (s *Store) CheckRestoreSupport() error {
 
 // A symbolic link or a hard link at the path would make the lock truncate
 // another file and take T from another file system.
-func openLockFile(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+func openLockFile(path string, access int) (*os.File, error) {
+	f, err := os.OpenFile(path, access|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("open restore lock: %w", err)
 	}
