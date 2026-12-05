@@ -30,6 +30,14 @@ Pull requests that implement a phase should mention that phase's tracking issue.
 - Changes that write working-tree files require a dedicated design review, adversarial tests, and explicit user confirmation UX.
 - Keep `agent-snap` compatibility. [NAMESPACE.md](NAMESPACE.md) is the published migration policy, and it keeps every shipped name.
 
+## First-class hosts
+
+FR-11 in [BLINK_SPEC.md](BLINK_SPEC.md) names three first-class hosts: OpenCode (`@agent-snap/opencode`), Pi Coding Agent (`@agent-snap/pi`), and Claude Code (`@agent-snap/claude-code`). A phase that adds a host tool adds it to every first-class host, unless the phase's scope names the hosts.
+
+- Claude Code joined with the create and list tools and the read-only tools of Phases 2, 3, 4, and 6: get, diff, restore plan, and retention report. It takes a baseline at `SessionStart` and a snapshot at every `Stop`.
+- Phase 5 builds the confirmed restore for Pi and the CLI, and the plan tool's last line for Pi and OpenCode ([RESTORE.md](RESTORE.md)). Claude Code gets no restore. Whether its plan tool names the CLI `restore` command is open in section 14 of the spec.
+- Phase 6 adds no host tool that deletes, in any host.
+
 ## Phase 0 — Baseline and Release Discipline
 
 **GitHub:** [#3](https://github.com/deneuv34/agent-snap/issues/3) · [milestone](https://github.com/deneuv34/agent-snap/milestone/1)

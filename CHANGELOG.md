@@ -46,6 +46,15 @@
   `refused`, or `unknown` from Git's exit status and a read of the refs after
   Git exits. Only the CLI `drop` calls it. It refuses on Windows. The Linux
   CI job on Git 2.30 runs its tests.
+- Claude Code is the third host, through the new `@agent-snap/claude-code`
+  plugin. A `SessionStart` hook takes a `session-start` baseline, and a
+  synchronous `Stop` hook takes an `agent-stop` snapshot after every turn. A
+  stdio MCP server exposes the create, list, get, diff, restore plan, and
+  retention report tools with the text and bounds of the other hosts, and no
+  tool restores or deletes. Snapshots record host `claude-code`. The package
+  is one self-contained bundle, and the repository's
+  `.claude-plugin/marketplace.json` lists it for
+  `/plugin install agent-snap@agent-snap` once it is on npm. See FR-11.
 - The Store has a restore, `Store.Restore` (FR-16), the first code in Blink
   that writes working-tree files. It runs the eleven steps of
   `docs/RESTORE.md`. A restore whose write stops part way reports each planned

@@ -73,13 +73,14 @@ Published packages and their tarball contents (`files` in each `package.json`):
 | `@agent-snap/core` | `dist/`, `README.md`, `LICENSE` (`dist/index.js` present) |
 | `@agent-snap/opencode` | `dist/`, `README.md`, `LICENSE` (`dist/index.js` present; no stale `plugin.js`) |
 | `@agent-snap/pi` | `dist/`, `README.md`, `LICENSE` (`dist/extension.js` present; no `orca-plugin.json`) |
+| `@agent-snap/claude-code` | `.claude-plugin/`, `hooks/`, `.mcp.json`, `dist/`, `README.md`, `LICENSE` (`dist/main.js` present; no `src/`; no runtime `dependencies`) |
 
 `bun run pack-check` is the automated content and clean-install gate.
 
 ## Pre-publish checklist
 
 - [ ] [CHANGELOG.md](../CHANGELOG.md) has an entry for this version
-- [ ] `internal/protocol.Version` and all three npm versions match
+- [ ] `internal/protocol.Version`, all four npm versions, and the version in `packages/claude-code/.claude-plugin/plugin.json` match
 - [ ] Local gates pass (same set as CI; include `gofmt`):
 
 ```sh
@@ -99,7 +100,7 @@ AGENT_SNAP_BIN="$PWD/bin/agent-snap" bun run pack-check
 - [ ] Binaries built with the version ldflag
 - [ ] `SHA256SUMS` generated and stored with the binaries
 - [ ] `bun pm pack` for each workspace inspected (or pack-check passed)
-- [ ] npm publish in dependency order: `core`, then `opencode` and `pi`
+- [ ] npm publish in dependency order: `core`, then `opencode`, `pi`, and `claude-code`
 - [ ] GitHub release notes point at the changelog and checksums
 - [ ] No restore, rename, or new protocol method shipped in a baseline patch. [NAMESPACE.md](NAMESPACE.md) lists what a rename needs first.
 
