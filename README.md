@@ -87,6 +87,7 @@ agent-snap drop <namespace> --digest <digest> --cwd /path/to/repo  # asks for a 
 agent-snap ping                                               # {"status":"ok","version":...}
 agent-snap version
 agent-snap serve                                              # JSONL server on stdin/stdout
+agent-snap serve --restore                                    # one-shot JSONL server that can apply one restore
 ```
 
 ## JSONL wire protocol
@@ -126,7 +127,8 @@ Methods:
 
 Error codes: `-32700` parse error, `-32601` method not found,
 `-32602` invalid params, `-32603` internal error, `-32001` snapshot not found,
-`-32002` stale restore plan.
+`-32002` stale restore plan. `-32003` to `-32005` come only from
+`serve --restore`, as described below.
 
 `source` and `host` are the snapshot's origin: what asked for it, and which
 integration sent the request. Each is a lowercase hyphenated token of at most
@@ -215,8 +217,39 @@ and how a dropped namespace can come back from its record.
 
 Both hosts expose the plan as `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)`.
 The tool is read-only and returns one page as text. It names the `offset` and
-`current_tree` to request next. No release can apply a restore. See FR-15 in
-[`docs/BLINK_SPEC.md`](docs/BLINK_SPEC.md).
+`current_tree` to request next. No host tool, hook, or client applies a restore.
+See FR-15 in [`docs/BLINK_SPEC.md`](docs/BLINK_SPEC.md).
+
+### The restore entry
+
+`agent-snap serve --restore` is the only entry that dispatches
+`snapshot.restore`, the first method that writes working-tree files. The binary
+accepts it only as that exact argument list, and `agent-snap serve` answers
+`snapshot.restore` with `-32601`. It reads and writes JSONL as `serve` does and
+dispatches only these methods:
+
+| Method             | Params                                                              | Result                                                   |
+| ------------------ | ------------------------------------------------------------------- | -------------------------------------------------------- |
+| `ping`             | `cwd?`                                                              | `{"status":"ok","version":...,"restore":...}`            |
+| `snapshot.restore` | `cwd`, `snapshot`, `current_tree`, `result_tree`, `backup`, `paths?` | the restore result object (section 8.6 of the spec)      |
+
+`restore` is `supported`, or the message of the first refusal, such as
+`restore needs git 2.30 or later`. With `cwd` it also reports a lock file that
+is not a regular file with one link, and a file system that records no change
+times. It answers every other method with `-32601` and keeps reading. It exits
+`0` after it answers one `snapshot.restore`, or at the end of input once the
+request in flight has answered. `SIGINT`, `SIGTERM`, and the end of input cancel
+a restore that has not reached its write, and the answer is then `-32603`
+`restore cancelled before the write`. Once the write has started, the answer is
+always a result, never an error. An error response means that the request wrote
+nothing.
+
+`-32003` means that the recomputed plan is not applicable, `-32004` that the
+request's values come from different plans or backups, and `-32005` that another
+restore holds the worktree's lock. Nothing in this release calls the entry. No
+`SnapClient` method, CLI command, or host tool reaches it, and no confirmation
+exists yet. See FR-16 in [`docs/BLINK_SPEC.md`](docs/BLINK_SPEC.md) and
+[`docs/RESTORE.md`](docs/RESTORE.md).
 
 ## Adapters
 
@@ -328,11 +361,12 @@ AGENT_SNAP_BIN="$PWD/bin/agent-snap" bun run pack-check    # bun pm pack, npm in
 
 ## Roadmap
 
-- **Restore (`snapshot.restore`)** — deliberately out of scope for this MVP.
-  Restoring means writing files into the working tree, which is a destructive
-  operation that needs careful safety work (backup of current tree, staged
-  vs. unstaged preservation, conflict handling, dry-run). Planned as a
-  separate, fully safety-tested release.
+- **Restore (`snapshot.restore`)** — the core and its one-shot entry,
+  `agent-snap serve --restore`, are built. No client, CLI command, or host
+  reaches the entry yet, and no confirmation exists. A restore writes files into
+  the working tree, so the remaining layers ship separately, each with its own
+  safety tests: the client, a confirmation that only a person can give, the CLI
+  command, and the Pi command.
 - Selective retention by age or count. It waits for an operator decision,
   because deleting items while `latest` stays frees no disk.
 
