@@ -37,3 +37,14 @@ func TestRestoreRefusesOnASystemWithoutIt(t *testing.T) {
 		t.Fatalf("an unset scope: error = %v, want ErrNoScope", err)
 	}
 }
+
+func TestRestoreSupportRefusesOnASystemWithoutIt(t *testing.T) {
+	store := newStore(t, testRepo(t))
+
+	if err := CheckRestoreMachine(context.Background()); !errors.Is(err, ErrRestoreUnsupported) {
+		t.Fatalf("CheckRestoreMachine = %v, want %v", err, ErrRestoreUnsupported)
+	}
+	if err := store.CheckRestoreSupport(); !errors.Is(err, ErrRestoreUnsupported) {
+		t.Fatalf("CheckRestoreSupport = %v, want %v", err, ErrRestoreUnsupported)
+	}
+}

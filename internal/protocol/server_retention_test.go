@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,7 +29,11 @@ var (
 		"snapshot.restore_plan",
 		"snapshot.retention_report",
 	}
-	storeMethodsThatDeleteNoRef = []string{"Create", "Diff", "Get", "List", "PlanRestore", "RetentionReport"}
+	restoreMethodsThatDeleteNoRef    = []string{"ping", "snapshot.restore"}
+	storeMethodsThatDeleteNoRef      = []string{"CheckRestoreSupport", "Create", "Diff", "Get", "List", "PlanRestore", "Restore", "RetentionReport"}
+	snapshotFunctionsThatDeleteNoRef = []string{
+		"CheckRestoreMachine", "New", "ParseScope", "ValidID", "ValidObjectID", "ValidOrigin", "ValidReason", "WholeTree",
+	}
 )
 
 func gitOutput(t *testing.T, dir string, stdin string, args ...string) string {
@@ -277,38 +282,41 @@ func caseLabels(t *testing.T, fset *token.FileSet, sw *ast.SwitchStmt) []string 
 	return labels
 }
 
-func onlySwitchOnMethod(t *testing.T, fset *token.FileSet, files []*ast.File) *ast.SwitchStmt {
+func switchesOnMethod(t *testing.T, fset *token.FileSet, files []*ast.File) map[string]*ast.SwitchStmt {
 	t.Helper()
-	var found *ast.SwitchStmt
+	found := map[string]*ast.SwitchStmt{}
 	for _, file := range files {
-		ast.Inspect(file, func(node ast.Node) bool {
-			sw, ok := node.(*ast.SwitchStmt)
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
 			if !ok {
+				continue
+			}
+			ast.Inspect(fn, func(node ast.Node) bool {
+				sw, ok := node.(*ast.SwitchStmt)
+				if !ok {
+					return true
+				}
+				sel, ok := sw.Tag.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "Method" {
+					return true
+				}
+				if _, again := found[fn.Name.Name]; again {
+					t.Fatalf("%s: %s has a second switch on a request's method", fset.Position(sw.Pos()), fn.Name.Name)
+				}
+				found[fn.Name.Name] = sw
 				return true
-			}
-			sel, ok := sw.Tag.(*ast.SelectorExpr)
-			if !ok || sel.Sel.Name != "Method" {
-				return true
-			}
-			if found != nil {
-				t.Fatalf("%s: the package has a second switch on a request's method", fset.Position(sw.Pos()))
-			}
-			found = sw
-			return true
-		})
-	}
-	if found == nil {
-		t.Fatal("the package has no switch on a request's method")
+			})
+		}
 	}
 	return found
 }
 
-func refuseMethodReadsOutside(t *testing.T, fset *token.FileSet, files []*ast.File, sw *ast.SwitchStmt) {
+func refuseMethodReadsOutside(t *testing.T, fset *token.FileSet, files []*ast.File, tags map[ast.Expr]bool) {
 	t.Helper()
 	for _, file := range files {
 		ast.Inspect(file, func(node ast.Node) bool {
-			if sel, ok := node.(*ast.SelectorExpr); ok && sel.Sel.Name == "Method" && sel != sw.Tag {
-				t.Fatalf("%s: the package reads a request's method outside the dispatch switch", fset.Position(sel.Pos()))
+			if sel, ok := node.(*ast.SelectorExpr); ok && sel.Sel.Name == "Method" && !tags[sel] {
+				t.Fatalf("%s: the package reads a request's method outside a dispatch switch", fset.Position(sel.Pos()))
 			}
 			return true
 		})
@@ -338,16 +346,46 @@ func selectorsNamedLikeStoreMethods(files []*ast.File) []string {
 	return names
 }
 
+func snapshotFunctionsCalled(files []*ast.File) []string {
+	used := map[string]bool{}
+	for _, file := range files {
+		ast.Inspect(file, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+				if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "snapshot" {
+					used[sel.Sel.Name] = true
+				}
+			}
+			return true
+		})
+	}
+	return slices.Sorted(maps.Keys(used))
+}
+
 func TestDispatchHasAClosedMethodSet(t *testing.T) {
 	fset, files := packageSources(t)
-	sw := onlySwitchOnMethod(t, fset, files)
-	refuseMethodReadsOutside(t, fset, files, sw)
-	methods := caseLabels(t, fset, sw)
-	slices.Sort(methods)
-	if !slices.Equal(methods, methodsThatDeleteNoRef) {
-		t.Fatalf("dispatched methods:\n got %v\nwant %v", methods, methodsThatDeleteNoRef)
+	switches := switchesOnMethod(t, fset, files)
+	wantMethods := map[string][]string{"dispatch": methodsThatDeleteNoRef, "dispatchRestore": restoreMethodsThatDeleteNoRef}
+	if got, want := slices.Sorted(maps.Keys(switches)), slices.Sorted(maps.Keys(wantMethods)); !slices.Equal(got, want) {
+		t.Fatalf("functions that switch on a request's method:\n got %v\nwant %v", got, want)
 	}
+	tags := map[ast.Expr]bool{}
+	for name, sw := range switches {
+		tags[sw.Tag] = true
+		methods := caseLabels(t, fset, sw)
+		slices.Sort(methods)
+		if !slices.Equal(methods, wantMethods[name]) {
+			t.Fatalf("methods that %s dispatches:\n got %v\nwant %v", name, methods, wantMethods[name])
+		}
+	}
+	refuseMethodReadsOutside(t, fset, files, tags)
 	if got := selectorsNamedLikeStoreMethods(files); !slices.Equal(got, storeMethodsThatDeleteNoRef) {
 		t.Fatalf("Store methods used:\n got %v\nwant %v", got, storeMethodsThatDeleteNoRef)
+	}
+	if got := snapshotFunctionsCalled(files); !slices.Equal(got, snapshotFunctionsThatDeleteNoRef) {
+		t.Fatalf("snapshot functions called:\n got %v\nwant %v", got, snapshotFunctionsThatDeleteNoRef)
 	}
 }

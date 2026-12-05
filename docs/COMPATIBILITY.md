@@ -30,7 +30,8 @@ Executable name: `agent-snap`.
 | `retention-report [--cwd <dir>] [--offset <n>]` | Print one page of the retention report object, at most 100 namespaces. `--offset` is 0 through 2147483647. It exits `0` when it prints a report and `1` on any error. It writes nothing. |
 | `ping` | Print `{"status":"ok","version":"<version>"}`. |
 | `version` | Print the version string and a newline. |
-| `serve` | JSONL server on stdin/stdout. Takes no arguments. |
+| `serve` | JSONL server on stdin/stdout. Takes no arguments. It answers `snapshot.restore` with `-32601`. |
+| `serve --restore` | One-shot JSONL server that dispatches only `ping` and `snapshot.restore`. Accepted only as that exact argument list. Any other list after `serve` fails with status `1` before the binary reads input. Exits `0` after one answered `snapshot.restore`, or at the end of input. See [The restore entry](#the-restore-entry). |
 
 Missing `--cwd` defaults to the process working directory. CLI failures print
 `agent-snap: <error>` on stderr and exit `1`. They are not JSON-RPC errors.
@@ -87,10 +88,56 @@ checked before the repository is resolved, and it resolves only inside the
 | `-32602` | Invalid params (unknown key, missing/blank `cwd`, bad types, bad `limit`, malformed snapshot `id`, `from`, or `to`, bad diff `offset` or `max_patch_bytes`, bad restore plan `paths`, `offset`, or `current_tree`, `offset` above 0 without `current_tree`, bad retention report `offset`, invalid origin value, a reason that contains a NUL byte or ends with an origin paragraph) |
 | `-32603` | Internal error (repository resolution, Git, scratch index or evidence repository, ref update, tampered snapshot ref, missing object, a diff that fails its integrity check, a retention report read whose standard error it cannot count) |
 | `-32001` | Snapshot not found: a well-formed `id`, `from`, or `to` with no snapshot in this worktree |
-| `-32002` | Stale restore plan: `snapshot.restore_plan` got a `current_tree` that the working tree no longer captures to |
+| `-32002` | Stale restore plan: `snapshot.restore_plan` got a `current_tree` that the working tree no longer captures to. `serve --restore` also uses it for the same stale tree, for a planned file that changed during the restore, and for a configuration change during the restore. |
+| `-32003` | `serve --restore` only: the restore plan that the core recomputed is not applicable |
+| `-32004` | `serve --restore` only: the backup's tree differs from `current_tree`, or the recomputed result tree differs from `result_tree` |
+| `-32005` | `serve --restore` only: another restore holds the worktree's lock |
 
 Error messages name the operation. They must not include working-tree file
 contents.
+
+### The restore entry
+
+`agent-snap serve --restore` is the only entry that dispatches
+`snapshot.restore`. No `SnapClient` method, CLI command, or host tool calls it
+in this release. It reads requests and writes responses as `serve` does, with the
+same request key checks and the same 4 MiB line limit, and it dispatches only
+these methods:
+
+| Method | Params | Result |
+| --- | --- | --- |
+| `ping` | `cwd?` | `{"status":"ok","version":"<version>","restore":"<support>"}` |
+| `snapshot.restore` | `cwd`, `snapshot`, `current_tree`, `result_tree`, `backup`, `paths?` | restore result object |
+
+`<support>` is `supported`, or the message that the restore would refuse with:
+`restore is not supported on Windows yet`, `restore needs git 2.30 or later`, or
+a Git failure. With `cwd`, it also reports a repository lookup failure, a lock
+file that is not a regular file with one link, and
+`restore needs a file system that records change times`. A signal that cancels
+the check gives `restore cancelled before the write`. The check writes no lock
+line and takes no lock. It creates the lock file when it does not exist.
+
+`snapshot.restore` checks every param before it runs Git. `snapshot` and
+`backup` are snapshot ids, `current_tree` and `result_tree` are lowercase object
+IDs of 40 or 64 digits, and `paths` follows the restore plan's rules. The server
+never reads an invalid `paths` as the whole tree. An error response means that
+the request wrote nothing. Once the write has started, the answer is a result
+for every outcome, `applied`, `already_applied`, `stopped`, and `unknown`.
+
+The loop answers every line that it takes before a `snapshot.restore`. It answers every method other
+than these two with `-32601`. A signal and the end of standard input cancel a
+restore that has not reached its write, and a request that it reads after a
+cancel answers `-32603` `restore cancelled before the write`. The loop ends
+after the answer to one `snapshot.restore`, or at the end of input once the
+request in flight has answered. After it takes a `snapshot.restore`, the entry
+reads and discards every later line until the end of input, so that the end of
+input still cancels the restore before its write, and it answers none of them.
+A write that fails because standard output is closed ends it with an error and
+status `1`, after the restore ended its lock.
+
+A binary that predates the entry rejects `serve --restore` as an argument error
+and exits before it answers. Method names, the `restore` field, and codes
+`-32003` to `-32005` stay as shipped under the policy below.
 
 ### Snapshot object
 

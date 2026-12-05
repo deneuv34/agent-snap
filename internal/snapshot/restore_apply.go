@@ -142,11 +142,7 @@ func (r *restoreRun) cancelledOr(err error) error {
 }
 
 func (r *restoreRun) resolve() error {
-	version, err := gitVersion(r.ctx)
-	if err != nil {
-		return fmt.Errorf("read git version: %w", err)
-	}
-	if err := checkGitVersion(version); err != nil {
+	if err := CheckRestoreMachine(r.ctx); err != nil {
 		return err
 	}
 	if err := r.lookUp(); err != nil {
@@ -156,6 +152,14 @@ func (r *restoreRun) resolve() error {
 		return ErrResultMismatch
 	}
 	return nil
+}
+
+func CheckRestoreMachine(ctx context.Context) error {
+	version, err := gitVersion(ctx)
+	if err != nil {
+		return fmt.Errorf("read git version: %w", err)
+	}
+	return checkGitVersion(version)
 }
 
 func checkGitVersion(out string) error {
