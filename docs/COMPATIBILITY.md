@@ -28,13 +28,15 @@ Executable name: `agent-snap`.
 | `diff <from> <to> [--cwd <dir>] [--offset <n>] [--max-patch-bytes <n>]` | Print one page of the diff result object. `--offset` is 0 through 2147483647 and `--max-patch-bytes` is 1024 through 1048576. |
 | `restore-plan <id> [--cwd <dir>] [--path <path>]... [--offset <n>] [--current-tree <oid>]` | Print one page of the restore plan object. `--path` may repeat, and with none the plan covers the whole tree. `--offset` is 0 through 2147483647 and needs `--current-tree` when above 0. `--current-tree` is a lowercase object ID. It exits `0` when it prints a plan, including one that is not applicable. A missing snapshot fails with `snapshot not found: <id>`, and a `--current-tree` the working tree no longer captures to fails with `working tree changed since the plan`. Both exit `1`. It writes nothing. |
 | `retention-report [--cwd <dir>] [--offset <n>]` | Print one page of the retention report object, at most 100 namespaces. `--offset` is 0 through 2147483647. It exits `0` when it prints a report and `1` on any error. It writes nothing. |
+| `drop <namespace> --digest <hex> [--cwd <dir>]` | Delete every ref of one snapshot namespace after a person types the code that the prompt prints on the controlling terminal, and print the drop result object. `<namespace>` is 16 and `--digest` 64 lowercase hex digits, both from a retention report. It has no option that confirms for the person. It exits `0` when the namespace was dropped, `4` when nothing was deleted, `3` when refs may be gone, and `1` on a failure before Git starts. It refuses on Windows and on Git older than 2.30. |
 | `ping` | Print `{"status":"ok","version":"<version>"}`. |
 | `version` | Print the version string and a newline. |
 | `serve` | JSONL server on stdin/stdout. Takes no arguments. It answers `snapshot.restore` with `-32601`. |
 | `serve --restore` | One-shot JSONL server that dispatches only `ping` and `snapshot.restore`. Accepted only as that exact argument list. Any other list after `serve` fails with status `1` before the binary reads input. Exits `0` after one answered `snapshot.restore`, or at the end of input. See [The restore entry](#the-restore-entry). |
 
 Missing `--cwd` defaults to the process working directory. CLI failures print
-`agent-snap: <error>` on stderr and exit `1`. They are not JSON-RPC errors.
+`agent-snap: <error>` on stderr and exit `1`, except that `drop` exits by the
+codes in the table above. They are not JSON-RPC errors.
 
 ## JSONL protocol
 
@@ -241,6 +243,22 @@ Mixed versions: a binary without `snapshot.retention_report` answers `-32601`.
 from the repository and does not need the method. The host tools call it
 through `SnapClient`, so they need a binary that answers it.
 
+### Drop result object
+
+Printed by the CLI `drop` command to standard output. No JSONL method returns
+it. FR-18 and section 8.8 of [`BLINK_SPEC.md`](BLINK_SPEC.md) define every field
+and rule.
+
+| Field | Type | When present |
+| --- | --- | --- |
+| `outcome` | `dropped`, `refused`, or `unknown` | always |
+| `namespace`, `digest`, `record` | string | always |
+| `git_exit` | integer | when Git exited with a status |
+| `git_signal` | string, such as `SIGKILL` | when a signal ended Git |
+| `totals` | `{listed, unchanged, changed, absent}` | always |
+| `left` | array of ref names | when `outcome` is `unknown` and the read after Git found a listed ref |
+| `error` | string, Git's standard error cut to 4096 bytes | when Git did not exit `0` |
+
 ### Snapshot origin
 
 `source` names what asked for a snapshot and `host` names the integration that
@@ -292,6 +310,12 @@ a deletion the new snapshot's parent is `HEAD`. One create sends at most 32
 such transactions, then fails with `-32603`. A held snapshot ref lock fails the
 create after 1 s on both ref backends. A Git that does not know
 `reftable.lockTimeout` ignores it and waits for its own reftable lock timeout.
+
+The CLI `drop` deletes every ref under one `refs/agent-snapshots/<namespace>/`,
+and no ref outside it. No JSONL method deletes a ref. A binary built before
+#62 that is creating a snapshot while a drop deletes `latest` fails that one
+create with `unable to resolve reference`. The next create starts a new chain
+on `HEAD`, and a current binary retries at once.
 
 ### Replace refs and `core.worktree`
 

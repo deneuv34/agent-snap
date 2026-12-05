@@ -1,6 +1,6 @@
 # Retention design
 
-**Status:** Proposed, revision 3 with the round-3 review's fix-up. Phase 6, [#7](https://github.com/deneuv34/agent-snap/issues/7). Landing steps 1 to 8 are built. `Store.Drop` is built, and only tests call it, so nothing in this release deletes a snapshot ref.
+**Status:** Proposed, revision 3 with the round-3 review's fix-up. Phase 6, [#7](https://github.com/deneuv34/agent-snap/issues/7). Landing steps 1 to 9 are built. The CLI `drop` is the only command that deletes a snapshot ref.
 
 This record decides how Blink lets a person see and remove snapshot data. It answers the five Phase 6 work items in [`BLINK_DEVELOPMENT_PLAN.md`](BLINK_DEVELOPMENT_PLAN.md). The wire contract is FR-17 and FR-18 in [`BLINK_SPEC.md`](BLINK_SPEC.md), with the objects in sections 8.7 and 8.8.
 
@@ -453,7 +453,7 @@ The CLI drop step (9) adds these tests:
 - `drop codes differ between runs` runs the prompt twice for one namespace and digest.
 - `drop declines an interrupt at the prompt` sends `SIGINT` while the prompt waits, and expects exit `4` with nothing deleted.
 - `drop declines a signal during the second read` wraps the CLI's `confirm` so that it sends `SIGINT` to the process after the real `confirm` returns true. It expects exit `4`, nothing deleted, and no record. Its second case sends `SIGHUP`.
-- `drop never declines after Git started` wraps the CLI's `beforeGit` in the re-executed test binary. The wrapper starts a goroutine that sends `SIGINT` to the process after a delay, then calls the real `beforeGit`. It runs 300 times, 10 at each of 30 delays from 0 to 300 microseconds. Each run that exits `4` has every ref present, and each run that exits `0` has an empty namespace. The round-2 defect showed in 2 of 210 runs, so 300 runs miss a defect of that rate about 5 times in 100.
+- `drop never declines after Git started` wraps the CLI's `beforeGit` in the re-executed test binary. The wrapper sends `SIGINT` to the process, waits for a delay, then calls the real `beforeGit`. Go delivers the signal to the channel a little after `kill` returns, so the delays put the delivery on both sides of the read. A first version sent the signal from a goroutine after the delay, and all 300 runs dropped, because the read had already happened. It runs 300 times, 10 at each of 30 delays from 0 to 300 microseconds. Each run that exits `4` has every ref present, and each run that exits `0` has an empty namespace. The round-2 defect showed in 2 of 210 runs, so 300 runs miss a defect of that rate about 5 times in 100.
 - `drop deletes after the code` checks the result JSON, exit `0`, the record, and the refs.
 - `drop refuses when the namespace changed during the prompt` creates a snapshot while the prompt waits, and exits `4` with nothing deleted.
 - `drop survives signals after Git took its first lock` re-executes the test binary as the CLI with a 5,000-item namespace on the files backend. It polls for a `.lock` file under the namespace, sends `SIGINT` and `SIGHUP` to the CLI's process group, and expects exit `0` with the namespace empty. It runs 5 times. A Git in the CLI's group would take the signal with the default action and die, so one run finds that defect (inferred from the caught-signal probe).
@@ -464,9 +464,9 @@ The CLI drop step (9) adds these tests:
 - `drop prompt quotes the worktree path` uses a path with a line feed and an escape byte.
 - `drop refuses on Windows` runs on the Windows CI job.
 
-## Proposed safety invariants for AGENTS.md
+## Safety invariants in AGENTS.md
 
-These invariants are proposed here. The coordinator adds them to AGENTS.md when the drop lands.
+AGENTS.md carries these invariants since landing step 9.
 
 - Blink never deletes a snapshot ref on its own. No create, list, host event, or timer deletes one.
 - No JSONL method deletes a ref. Only the CLI `drop` command deletes snapshot refs, and only after a person types a code from `crypto/rand` that the prompt printed on the controlling terminal. The guarantee covers `serve`, host tools, lifecycle hooks, `SnapClient`, and callers that give the CLI pipes. Blink does not claim to stop an agent that has a shell or a terminal.

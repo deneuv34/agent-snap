@@ -21,6 +21,20 @@
   worktree's lock. `snapshot.restore_plan` maps its errors through the same
   table and keeps its codes. No `SnapClient` method, CLI command, or host tool
   calls the entry yet, and nothing confirms a restore. See docs/DIAGNOSTICS.md.
+- `agent-snap drop <namespace> --digest <hex> [--cwd <dir>]` deletes every
+  ref of one snapshot namespace (FR-18), the first command that deletes
+  snapshot refs. Standard input, output, and error must each be the
+  controlling terminal, and only the code of six hex digits that the prompt
+  prints there confirms. It has no `--yes`. The command writes a record of
+  every ref it deletes, with its object ID, under the user cache directory
+  before Git starts, and prints the drop result object. It exits `0` when the
+  namespace was dropped, `4` when nothing was deleted, `3` when refs may be
+  gone, and `1` on a failure before Git starts. A signal declines only until
+  the last check before Git starts, and the command discards later ones. No JSONL
+  method, client method, or host tool deletes a ref. It refuses on Windows,
+  on Git older than 2.30, and while a restore holds the worktree's restore
+  lock. See docs/DIAGNOSTICS.md for the runbook and the recovery from a
+  record.
 - The Store has a namespace drop, `Store.Drop` (FR-18), the first code in
   Blink that deletes snapshot refs. It reads one namespace as the retention
   report does, refuses a digest that differs from the report's, takes the
@@ -30,9 +44,8 @@
   namespace, each only while it holds the value that the drop read. Git runs in
   a new session with no cancellable context. The drop reports `dropped`,
   `refused`, or `unknown` from Git's exit status and a read of the refs after
-  Git exits. Nothing calls it yet. No `serve` method, CLI command, client
-  method, or host tool reaches it, so no release deletes a snapshot ref. It
-  refuses on Windows. The Linux CI job on Git 2.30 runs its tests.
+  Git exits. Only the CLI `drop` calls it. It refuses on Windows. The Linux
+  CI job on Git 2.30 runs its tests.
 - The Store has a restore, `Store.Restore` (FR-16), the first code in Blink
   that writes working-tree files. It runs the eleven steps of
   `docs/RESTORE.md`. A restore whose write stops part way reports each planned
