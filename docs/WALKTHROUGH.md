@@ -51,13 +51,13 @@ The core then checks the five bound values again: the snapshot, the paths, `curr
 
 [`RESTORE.md`](RESTORE.md) is the design. FR-15 and FR-16 in [`BLINK_SPEC.md`](BLINK_SPEC.md) are the contract.
 
-## The retention report shows every timeline, and a drop will remove one
+## The retention report shows every timeline, and a drop removes one
 
 ![Steps diagram. You remove the linked worktree ../shop-api-hotfix, and its snapshot refs stay. agent-snap retention-report lists every namespace and writes nothing. The proposed drop asks you to type a random code at a terminal, writes a record file, and deletes the namespace's refs in one git update-ref transaction. Then git gc --prune=now frees the objects.](diagrams/retention-drop.png)
 
 You remove the linked worktree with `git worktree remove ../shop-api-hotfix`. Its snapshot refs stay, because Blink never deletes on its own. `agent-snap retention-report` lists every namespace in the repository, the worktree that each one belongs to or that none does, the counts, and a digest. It writes nothing, and the agent's tools can run it too.
 
-The drop is proposed in FR-18 and is not built. In its design, `agent-snap drop <namespace> --digest <hex>` runs only at a terminal, and you type a random six-hex code from the prompt. Blink writes a record file with every ref and object ID, then deletes the namespace in one `git update-ref --stdin` transaction. One stale value refuses the whole transaction. No agent tool can drop a namespace.
+`agent-snap drop <namespace> --digest <hex>` (FR-18) runs only at a terminal, and you type a random six-hex code from the prompt. Blink writes a record file with every ref and object ID, then deletes the namespace in one `git update-ref --stdin` transaction. One stale value refuses the whole transaction. No agent tool can drop a namespace.
 
 After a drop, `git gc --prune=now` frees the objects. In the drop probe, five snapshots that each held a 256 KiB random file shrank the pack from 1284 KiB to 1 KiB.
 

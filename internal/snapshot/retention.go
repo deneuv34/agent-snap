@@ -248,7 +248,7 @@ func isObjectID(text string, length int) bool {
 // not name as broken, for every namespace it read and every namespace a
 // worktree maps to. for-each-ref skips a symbolic ref whose target does not
 // exist, without a warning.
-func (s *Store) readSymbolicLatests(ctx context.Context, reads map[string]*namespaceRead, mapped map[string]string) error {
+func (s *Store) readSymbolicLatests(ctx context.Context, reads map[string]*namespaceRead, mapped map[string]worktreeEntry) error {
 	pending := map[string]bool{}
 	for ns, read := range reads {
 		if !read.hasLatest() {
@@ -342,7 +342,7 @@ func (s *Store) typeLatests(ctx context.Context, reads map[string]*namespaceRead
 	return nil
 }
 
-func (s *Store) assemble(reads map[string]*namespaceRead, mapped map[string]string, other, offset int) RetentionReport {
+func (s *Store) assemble(reads map[string]*namespaceRead, mapped map[string]worktreeEntry, other, offset int) RetentionReport {
 	names := make([]string, 0, len(reads))
 	for ns, read := range reads {
 		if len(read.lines) > 0 {
@@ -357,7 +357,7 @@ func (s *Store) assemble(reads map[string]*namespaceRead, mapped map[string]stri
 		if i < offset || i >= offset+retentionPageSize {
 			continue
 		}
-		report.Namespaces = append(report.Namespaces, s.namespaceReport(ns, read, mapped[ns]))
+		report.Namespaces = append(report.Namespaces, s.namespaceReport(ns, read, mapped[ns].path))
 	}
 	if end := offset + len(report.Namespaces); len(report.Namespaces) > 0 && end < len(names) {
 		report.NextOffset = end
@@ -400,7 +400,9 @@ func idTime(id string) time.Time {
 	return t.UTC().Truncate(time.Second)
 }
 
-func (s *Store) mapWorktrees(ctx context.Context) (map[string]string, error) {
+type worktreeEntry struct{ gitDir, path string }
+
+func (s *Store) mapWorktrees(ctx context.Context) (map[string]worktreeEntry, error) {
 	gitDir, err := s.git(ctx, retentionEnv, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return nil, fmt.Errorf("resolve git dir: %w", err)
@@ -413,23 +415,23 @@ func (s *Store) mapWorktrees(ctx context.Context) (map[string]string, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("read worktree entries: %w", err)
 	}
-	mapped := map[string]string{}
+	mapped := map[string]worktreeEntry{}
 	listable := true
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
 		dir := filepath.Join(common, "worktrees", entry.Name())
-		mapped[namespaceOf(filepath.ToSlash(dir))] = linkedWorktreePath(dir)
+		mapped[namespaceOf(filepath.ToSlash(dir))] = worktreeEntry{gitDir: dir, path: linkedWorktreePath(dir)}
 		listable = listable && gitdirFileIsSafe(filepath.Join(dir, "gitdir"))
 	}
-	mainNS := namespaceOf(filepath.ToSlash(common))
-	mapped[mainNS] = ""
+	main := worktreeEntry{gitDir: common}
 	if listable {
-		if mapped[mainNS], err = s.mainWorktreePath(ctx); err != nil {
+		if main.path, err = s.mainWorktreePath(ctx); err != nil {
 			return nil, err
 		}
 	}
+	mapped[namespaceOf(filepath.ToSlash(common))] = main
 	return mapped, nil
 }
 

@@ -2,6 +2,50 @@
 
 ## Unreleased
 
+- `agent-snap serve --restore` is a one-shot JSONL entry that dispatches
+  `snapshot.restore` and `ping` (FR-16), the first protocol entry that writes
+  working-tree files. The binary accepts it only as that exact argument list.
+  `serve` still answers `snapshot.restore` with `-32601`, and the restore entry
+  answers every other method with `-32601`. It answers the first
+  `snapshot.restore` and exits, or ends at the end of input once the request in
+  flight has answered. `SIGINT`, `SIGTERM`, and the end of input cancel a restore
+  that has not reached its write and never end the read loop, so a request that
+  it reads after a cancel answers `restore cancelled before the write`. After it
+  takes a `snapshot.restore`, the entry reads and discards every later line
+  until the end of input and answers none of them, so that the end of input
+  still cancels the restore before its write. Its
+  `ping` result adds `restore`, which is `supported` or the reason this binary
+  or, with `cwd`, this worktree cannot restore. New codes are `-32003`
+  for a plan that is not applicable, `-32004` for values that come from
+  different plans or backups, and `-32005` while another restore holds the
+  worktree's lock. `snapshot.restore_plan` maps its errors through the same
+  table and keeps its codes. No `SnapClient` method, CLI command, or host tool
+  calls the entry yet, and nothing confirms a restore. See docs/DIAGNOSTICS.md.
+- `agent-snap drop <namespace> --digest <hex> [--cwd <dir>]` deletes every
+  ref of one snapshot namespace (FR-18), the first command that deletes
+  snapshot refs. Standard input, output, and error must each be the
+  controlling terminal, and only the code of six hex digits that the prompt
+  prints there confirms. It has no `--yes`. The command writes a record of
+  every ref it deletes, with its object ID, under the user cache directory
+  before Git starts, and prints the drop result object. It exits `0` when the
+  namespace was dropped, `4` when nothing was deleted, `3` when refs may be
+  gone, and `1` on a failure before Git starts. A signal declines only until
+  the last check before Git starts, and the command discards later ones. No JSONL
+  method, client method, or host tool deletes a ref. It refuses on Windows,
+  on Git older than 2.30, and while a restore holds the worktree's restore
+  lock. See docs/DIAGNOSTICS.md for the runbook and the recovery from a
+  record.
+- The Store has a namespace drop, `Store.Drop` (FR-18), the first code in
+  Blink that deletes snapshot refs. It reads one namespace as the retention
+  report does, refuses a digest that differs from the report's, takes the
+  worktree's restore lock, and writes the whole transaction to a record file
+  in the user cache directory before Git starts. One
+  `git update-ref --no-deref --stdin` transaction then deletes every ref of the
+  namespace, each only while it holds the value that the drop read. Git runs in
+  a new session with no cancellable context. The drop reports `dropped`,
+  `refused`, or `unknown` from Git's exit status and a read of the refs after
+  Git exits. Only the CLI `drop` calls it. It refuses on Windows. The Linux
+  CI job on Git 2.30 runs its tests.
 - Claude Code is the third host, through the new `@agent-snap/claude-code`
   plugin. A `SessionStart` hook takes a `session-start` baseline, and a
   synchronous `Stop` hook takes an `agent-stop` snapshot after every turn. A
@@ -15,10 +59,10 @@
   that writes working-tree files. It runs the eleven steps of
   `docs/RESTORE.md`. A restore whose write stops part way reports each planned
   path as at its target, at its current side, or at neither, and a repeat of
-  a finished restore reports `already_applied` and writes nothing. Nothing
-  calls it yet. No `serve` method, CLI command, client method, or host tool
-  reaches it, so no release writes the working tree. It refuses on Windows. A
-  Linux CI job runs the restore tests on Git 2.30.
+  a finished restore reports `already_applied` and writes nothing. Only
+  `serve --restore` calls it. No `serve` method, CLI command, client method, or
+  host tool reaches it, so no host or client in this release writes the working
+  tree. It refuses on Windows. A Linux CI job runs the restore tests on Git 2.30.
 - `snapshot.create` retries when another process deleted `latest` after the
   create read it, and the new snapshot's parent is then `HEAD` (FR-2, FR-6).
   Before, the create failed with `unable to resolve reference`. A `latest` that

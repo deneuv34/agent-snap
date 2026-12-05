@@ -43,6 +43,9 @@ const (
 	CodeInternalError    = -32603
 	CodeSnapshotNotFound = -32001
 	CodeStalePlan        = -32002
+	CodeNotApplicable    = -32003
+	CodeRestoreMismatch  = -32004
+	CodeRestoreBusy      = -32005
 )
 
 // Serve returns only after the request in flight when ctx ends has seen the
@@ -385,6 +388,13 @@ func optionalScope(params map[string]any) (snapshot.Scope, *Error) {
 	return snapshot.Scope{}, &Error{Code: CodeInvalidParams, Message: err.Error()}
 }
 
+func requireObjectID(params map[string]any, key string) (string, *Error) {
+	if _, ok := params[key]; !ok {
+		return "", &Error{Code: CodeInvalidParams, Message: "missing required param: " + key}
+	}
+	return optionalObjectID(params, key)
+}
+
 func optionalObjectID(params map[string]any, key string) (string, *Error) {
 	raw, ok := params[key]
 	if !ok {
@@ -429,15 +439,31 @@ func planRestore(ctx context.Context, params map[string]any) (any, *Error) {
 		return nil, &Error{Code: CodeInternalError, Message: err.Error()}
 	}
 	plan, err := store.PlanRestore(ctx, id, snapshot.PlanQuery{Scope: scope, Offset: offset, CurrentTree: currentTree})
-	switch {
-	case errors.Is(err, snapshot.ErrNotFound):
-		return nil, &Error{Code: CodeSnapshotNotFound, Message: err.Error()}
-	case errors.Is(err, snapshot.ErrStale):
-		return nil, &Error{Code: CodeStalePlan, Message: err.Error()}
-	case err != nil:
-		return nil, &Error{Code: CodeInternalError, Message: err.Error()}
+	if err != nil {
+		return nil, storeError(err)
 	}
 	return plan, nil
+}
+
+var storeErrorCodes = []struct {
+	err  error
+	code int
+}{
+	{snapshot.ErrNotFound, CodeSnapshotNotFound},
+	{snapshot.ErrStale, CodeStalePlan},
+	{snapshot.ErrNotApplicable, CodeNotApplicable},
+	{snapshot.ErrBackupMismatch, CodeRestoreMismatch},
+	{snapshot.ErrResultMismatch, CodeRestoreMismatch},
+	{snapshot.ErrRestoreBusy, CodeRestoreBusy},
+}
+
+func storeError(err error) *Error {
+	for _, row := range storeErrorCodes {
+		if errors.Is(err, row.err) {
+			return &Error{Code: row.code, Message: err.Error()}
+		}
+	}
+	return &Error{Code: CodeInternalError, Message: err.Error()}
 }
 
 func reportRetention(ctx context.Context, params map[string]any) (any, *Error) {
