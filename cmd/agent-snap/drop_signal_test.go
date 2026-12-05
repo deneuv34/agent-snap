@@ -92,7 +92,7 @@ func dropFinishesWhenTheCLIIsKilled(t *testing.T) {
 	if err := tryRestoreLock(lock); err == nil {
 		t.Fatal("the restore lock was free while Git ran")
 	}
-	deadline := time.Now().Add(childWait)
+	deadline := time.Now().Add(dropChildWait)
 	for tryRestoreLock(lock) != nil {
 		if time.Now().After(deadline) {
 			t.Fatal("the restore lock stayed held")

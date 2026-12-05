@@ -22,7 +22,7 @@ import (
 
 const (
 	snapRefs        = "refs/agent-snapshots/"
-	childWait       = 8 * time.Second
+	dropChildWait   = 8 * time.Second
 	resultObjectEnd = "\n}\r\n"
 )
 
@@ -181,7 +181,7 @@ func driveDrop(t *testing.T, env []string, args ...string) *dropChild {
 
 func (c *dropChild) prompt() string {
 	c.t.Helper()
-	if err := c.term.WaitOutput("deletes nothing.", childWait); err != nil {
+	if err := c.term.WaitOutput("deletes nothing.", dropChildWait); err != nil {
 		c.t.Fatal(err)
 	}
 	match := codeLine.FindStringSubmatch(c.term.Output())
@@ -203,7 +203,7 @@ func (c *dropChild) exit() int {
 	select {
 	case <-c.done:
 		return c.cmd.ProcessState.ExitCode()
-	case <-time.After(childWait):
+	case <-time.After(dropChildWait):
 		c.t.Fatalf("the CLI did not exit; output %q", c.term.Output())
 		return 0
 	}
@@ -211,7 +211,7 @@ func (c *dropChild) exit() int {
 
 func (c *dropChild) wantOutput(want string) {
 	c.t.Helper()
-	if err := c.term.WaitOutput(want, childWait); err != nil {
+	if err := c.term.WaitOutput(want, dropChildWait); err != nil {
 		c.t.Fatal(err)
 	}
 }
@@ -269,7 +269,7 @@ func wantRefs(t *testing.T, f *dropFixture, before string) {
 func waitForLock(t *testing.T, f *dropFixture) {
 	t.Helper()
 	items := filepath.Join(f.dir, ".git", "refs", "agent-snapshots", f.namespace, "items")
-	deadline := time.Now().Add(childWait)
+	deadline := time.Now().Add(dropChildWait)
 	for time.Now().Before(deadline) {
 		entries, err := os.ReadDir(items)
 		if err != nil {
