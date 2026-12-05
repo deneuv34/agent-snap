@@ -1,6 +1,6 @@
 # Retention design
 
-**Status:** Proposed, revision 3 with the round-3 review's fix-up. Phase 6, [#7](https://github.com/deneuv34/agent-snap/issues/7). Nothing in this release deletes a snapshot ref.
+**Status:** Proposed, revision 3 with the round-3 review's fix-up. Phase 6, [#7](https://github.com/deneuv34/agent-snap/issues/7). Landing steps 1 to 8 are built. `Store.Drop` is built, and only tests call it, so nothing in this release deletes a snapshot ref.
 
 This record decides how Blink lets a person see and remove snapshot data. It answers the five Phase 6 work items in [`BLINK_DEVELOPMENT_PLAN.md`](BLINK_DEVELOPMENT_PLAN.md). The wire contract is FR-17 and FR-18 in [`BLINK_SPEC.md`](BLINK_SPEC.md), with the objects in sections 8.7 and 8.8.
 
@@ -90,7 +90,7 @@ The report reads the standard error of `for-each-ref` in full, up to 4 MiB, and 
 
 The Store's shared runner, `output`, keeps only the last 8 KiB of standard error and returns it only when Git fails, so this read collects standard error itself. The report never runs it on a `latest` that the warning named, and it reports a `symbolic-ref` exit other than 0 and 1 as a broken `latest` too. Reftable stores no file that a person can corrupt this way, so the probe ran these cases on files only.
 
-`for-each-ref` also skips a symbolic ref whose target does not exist, and prints no warning (drop probe X4). The third read finds a dangling symbolic `latest`. A dangling symbolic item ref stays invisible to every listing command, and only `git fsck` names it (X4). Blink never writes a symbolic ref, so such a ref exists only when something else wrote it. A runbook row covers it.
+`for-each-ref` also skips a symbolic ref whose target does not exist, and prints no warning (drop probe X4). The third read finds a dangling symbolic `latest`. Git 2.30 prints `warning: ignoring broken ref <ref>` for such a ref instead, which the CI job on Git 2.30 showed for a dangling symbolic `latest` on files. There the report counts it as a broken ref, and the drop refuses its namespace with exit `1` and the runbook row that removes the file. A dangling symbolic item ref stays invisible to every listing command, and only `git fsck` names it (X4). Blink never writes a symbolic ref, so such a ref exists only when something else wrote it. A runbook row covers it.
 
 A namespace is the 16 lowercase hex digits after `refs/agent-snapshots/` and before the next `/`. A ref whose path does not have that form, such as `refs/agent-snapshots/README` or `refs/agent-snapshots/tmp/x`, belongs to no namespace. The report counts it in `totals.other` and no drop touches it. The broken-ref probe listed both of those example refs without an error.
 
@@ -244,7 +244,7 @@ The drop creates the file when it is absent. Round 3 took no lock then, so a res
 
 One window stays open. A drop that runs from step 6 to its end between a restore's step 2 and its step 4 deletes a backup that the restore already looked up. That window is a few milliseconds of the restore, and the drop needs a person who typed its code. The restore closes it by looking the snapshot and the backup up again once it holds the lock, in step 4 ([`RESTORE.md`](RESTORE.md#review-decisions)).
 
-The restore-lock probe showed the check's three states with a read-only open that created no file. It took a free lock, reported a lock that another process held, and took it once that process ended. It did not run `O_CREAT`, so creating the file is inferred from `open(2)`. FR-16's lock is specified and not built, so this check is part of landing step 8 and needs no Phase 5 code.
+The restore-lock probe showed the check's three states with a read-only open that created no file. It took a free lock, reported a lock that another process held, and took it once that process ended. It did not run `O_CREAT`, so creating the file is inferred from `open(2)`. This check is part of landing step 8.
 
 The prompt says that the timeline can hold the safety backup of a restore, and that dropping it removes that undo.
 
@@ -292,7 +292,7 @@ The exit status of the CLI follows the outcome once Git has started, also when p
 
 An identifier cannot be rebuilt from its commit. `recordTree` takes the identifier's time from the clock after `commit-tree`, and the commit stores whole seconds. So the drop writes the transaction it will run to a record file before Git starts, and Git reads its transaction from that file. The record holds the ref names, which contain the identifiers, and the object IDs. It holds no reason, path, or file content.
 
-The record is `<user cache directory>/agent-snap/drops/<UTC time>-<namespace>.txt`, where the user cache directory is Go's `os.UserCacheDir`. The Store writes it, because the transaction is Git policy and AGENTS.md keeps Git policy out of `cmd/agent-snap`. The Store creates the directory with mode 0700, checks that it is a directory that the user owns with mode 0700, creates the file exclusively with mode 0600, refuses a path inside the worktree as the scratch rules do, and syncs the file and its directory before Git starts. When any of that fails, the drop exits `1` and deletes nothing. A kill after Git starts leaves the record in place, because Blink never removes it.
+The record is `<user cache directory>/agent-snap/drops/<UTC time>-<namespace>.txt`, where the user cache directory is Go's `os.UserCacheDir`. The time has the layout of a snapshot identifier's time, with nanoseconds, so two drops in one second get two records. The Store writes it, because the transaction is Git policy and AGENTS.md keeps Git policy out of `cmd/agent-snap`. The Store creates the directory with mode 0700, checks that it is a directory that the user owns with mode 0700, creates the file exclusively with mode 0600, refuses a path inside the worktree as the scratch rules do, and syncs the file and its directory before Git starts. When any of that fails, the drop exits `1` and deletes nothing. A kill after Git starts leaves the record in place, because Blink never removes it.
 
 Three more paths sit beside the record and share its name up to `.txt`. `<name>.out` and `<name>.err` take Git's standard output and standard error, and `<name>.hooks` is the empty `hooks` directory that `core.hooksPath` names. The Store creates the two files exclusively with mode 0600 and the directory with mode 0700, before Git starts, and never removes them, so Git can still write to them and find no hook after the CLI dies. Step 8 lists the configured hooks once, as FR-3 does for a create, and step 9's Git carries `hook.<name>.enabled=false` for each.
 
@@ -309,7 +309,7 @@ Each ref comes back on its own, only when it does not exist, and only while its 
 
 - After a create had started a new chain, the three dropped items came back beside the new one, and the new `latest` stayed. Round 2's single transaction failed as a whole there with `reference already exists`.
 - With one item's object gone, that item failed with `nonexistent object`, and the other items and `latest` came back.
-- With `latest` a symbolic ref to `refs/heads/precious`, or a dangling one to `refs/heads/ghost`, the loop left `latest` and every branch unchanged, and created no branch.
+- With `latest` a symbolic ref to `refs/heads/precious`, or a dangling one to `refs/heads/ghost`, the loop left `latest` and every branch unchanged, and created no branch. On Git 2.30, the CI job showed that the loop replaces a dangling symbolic `latest` with the recorded value, because that Git treats it as absent. It still moves and creates no branch, because `--no-deref` writes `latest` itself.
 
 A `delete <latest>` line with no old value names no object, so the loop skips it. Recovery cannot bring back a dangling symbolic `latest`.
 

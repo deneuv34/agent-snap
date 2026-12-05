@@ -296,9 +296,12 @@ func (s *Store) Create(ctx context.Context, reason string, origin Origin) (Snaps
 // hook, because a hook would receive the scratch index. Configured hooks are
 // listed once, so one added during the operation can still run.
 func (s *Store) withoutHooks(ctx context.Context, scratchDir string) (*Store, error) {
-	hooks, err := createHooksDir(scratchDir)
-	if err != nil {
-		return nil, err
+	return s.withNewHooksDir(ctx, filepath.Join(scratchDir, "hooks"))
+}
+
+func (s *Store) withNewHooksDir(ctx context.Context, hooks string) (*Store, error) {
+	if err := os.Mkdir(hooks, 0o700); err != nil {
+		return nil, fmt.Errorf("create empty hooks directory: %w", err)
 	}
 	out, err := s.gitRaw(ctx, nil, "config", "-z", "--get-regexp", `^hook\..*\.(command|event)$`)
 	var exit *exec.ExitError
@@ -519,29 +522,39 @@ func scratchEnvFor(dir, index string) []string {
 // the repository, so scratch files (index, git children temp files) can never
 // be captured into a snapshot.
 func scratchRootOutside(repo string) (string, error) {
-	realRepo := repo
-	if resolved, err := filepath.EvalSymlinks(repo); err == nil {
-		realRepo = resolved
-	}
 	candidates := []string{os.TempDir()}
 	if cacheDir, err := os.UserCacheDir(); err == nil {
 		candidates = append(candidates, cacheDir)
 	}
 	candidates = append(candidates, "/tmp")
 	for _, candidate := range candidates {
-		realCandidate := candidate
-		if resolved, err := filepath.EvalSymlinks(candidate); err == nil {
-			realCandidate = resolved
-		}
-		rel, err := filepath.Rel(realRepo, realCandidate)
-		if err != nil {
-			continue
-		}
-		if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		if outsideWorktree(repo, candidate) {
 			return candidate, nil
 		}
 	}
 	return "", fmt.Errorf("no scratch directory found outside repository %s (TMPDIR resolves inside the worktree)", repo)
+}
+
+func outsideWorktree(repo, path string) bool {
+	rel, err := filepath.Rel(resolveExisting(repo), resolveExisting(path))
+	return err == nil && (rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel))
+}
+
+// resolveExisting follows symbolic links through the longest part of path
+// that exists, so a path that Blink has yet to create is judged where it will
+// land.
+func resolveExisting(path string) string {
+	rest := ""
+	for p := path; ; {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Join(real, rest)
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return path
+		}
+		rest, p = filepath.Join(filepath.Base(p), rest), parent
+	}
 }
 
 // isSymref reports whether ref is a symbolic reference.
@@ -857,7 +870,11 @@ func gitCmd(ctx context.Context, args ...string) *exec.Cmd {
 // or which snapshot a lookup returns. The explicit Git directory and work tree
 // keep a core.worktree setting from redirecting it.
 func (s *Store) command(ctx context.Context, extraEnv []string, args ...string) *exec.Cmd {
-	cmd := gitCmd(ctx, slices.Concat([]string{"--git-dir=" + s.gitDir, "--work-tree=" + s.repo}, s.pins, args)...)
+	return s.build(func(args ...string) *exec.Cmd { return gitCmd(ctx, args...) }, extraEnv, args...)
+}
+
+func (s *Store) build(newCmd func(args ...string) *exec.Cmd, extraEnv []string, args ...string) *exec.Cmd {
+	cmd := newCmd(slices.Concat([]string{"--git-dir=" + s.gitDir, "--work-tree=" + s.repo}, s.pins, args)...)
 	cmd.Dir = s.repo
 	cmd.Env = slices.Concat(sanitizedEnv(), []string{"GIT_NO_REPLACE_OBJECTS=1"}, extraEnv)
 	return cmd

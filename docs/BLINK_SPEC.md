@@ -664,7 +664,7 @@ Reading:
 - The report types each listed `latest` with one `git cat-file --batch-check`, which prints `missing` for an object the repository does not have. It runs with lazy fetch off, so a partial clone never fetches into the real object store.
 - A namespace is the 16 lowercase hex digits after `refs/agent-snapshots/` and before the next `/`. A ref under `refs/agent-snapshots/` whose path does not have that form belongs to no namespace. The report counts it in `totals.other` and lists it nowhere.
 - The report covers each namespace under which the read lists a ref or names a broken ref, and each namespace that a current worktree maps to and whose `latest` is a symbolic ref.
-- For each covered namespace whose `latest` the read did not list and did not name as broken, the report reads `latest` with `git symbolic-ref -q`. `for-each-ref` skips a symbolic ref whose target does not exist. Exit 0 means a symbolic `latest`, exit 1 means none, and any other exit means a broken `latest`.
+- For each covered namespace whose `latest` the read did not list and did not name as broken, the report reads `latest` with `git symbolic-ref -q`. `for-each-ref` skips a symbolic ref whose target does not exist. Exit 0 means a symbolic `latest`, exit 1 means none, and any other exit means a broken `latest`. Git 2.30 instead prints `warning: ignoring broken ref <ref>` for such a ref, so there it counts as a broken ref, and a drop refuses its namespace.
 - A worktree maps to the namespace of its absolute Git directory (FR-4). G is what `git rev-parse --absolute-git-dir` prints in `cwd`. When `G/commondir` exists, the common Git directory C is its content, joined to G when it is relative, cleaned, and with symbolic links resolved. Otherwise C is G. The main worktree maps to the namespace of C, and each entry under `C/worktrees/` maps to the namespace of `C/worktrees/<entry>`.
 - The main worktree's path is the first `worktree` line of `git worktree list --porcelain`. A linked worktree's path is the directory of the path in its entry's `gitdir` file, joined to the entry directory when it is relative. The report reads at most 4096 bytes of that file, and only when it is a regular file. When it cannot read the path, the namespace maps with no path. Git's `worktree list` waits on an entry whose `gitdir` is not a regular file, so the report then skips that command and gives the main worktree no path. The main worktree has no path either when its record does not continue with a `HEAD` or `bare` line.
 - A report MUST NOT write the index, refs, objects, `HEAD`, configuration, or working-tree files, or any file in the Git directory.
@@ -699,7 +699,7 @@ Errors:
 
 ### FR-18: Namespace drop
 
-**Status:** Specified, not built. Nothing in this release deletes a snapshot ref. [`RETENTION.md`](RETENTION.md) records the design and the landing order.
+**Status:** The Store's drop, `Store.Drop`, is built, and only tests call it. Nothing in this release deletes a snapshot ref. The CLI `drop` is specified, not built. [`RETENTION.md`](RETENTION.md) records the design and the landing order.
 
 A drop deletes every ref of one snapshot namespace, after a person confirmed it on a terminal. With the namespace's refs gone, `git gc --prune=now` frees its objects.
 
@@ -720,7 +720,7 @@ Sequence. A drop MUST run these steps in this order:
 6. Take the restore lock (below). Read the namespace again. When its digest differs from `--digest`, print `namespace changed since the report` and exit `4`.
 7. Read the signal channel once without waiting. A signal found there declines, prints that nothing was deleted, and exits `4`. This read is the last point that declines. The signal channel stays registered until the CLI exits, and no step reads it again, so every later stop signal is caught and discarded.
 8. Write the transaction to the record file (below), and sync the file and its directory. Create the two stream files and the empty hooks directory beside it, and list the configured hooks as FR-3 does. On any failure, exit `1`.
-9. Run `git -c core.filesRefLockTimeout=1000 update-ref --no-deref --stdin` in its own process group, with no context that can cancel it. Its standard input is the record file's descriptor from step 8, read from its start, and its standard output and standard error are the two stream files. It inherits the restore lock's descriptor, and no other child does. Wait for it to exit.
+9. Run `git -c core.filesRefLockTimeout=1000 update-ref --no-deref --stdin` in a new session, as FR-16 starts its write, so that it has its own process group and no controlling terminal. No context can cancel it. Its standard input is the record file's descriptor from step 8, read from its start, and its standard output and standard error are the two stream files. It inherits the restore lock's descriptor, and no other child does. Wait for it to exit.
 10. Read the namespace again with the reads of FR-17. This read has none of step 4's refusals. It decides each listed ref's state, and a failed read makes the outcome `unknown`. Then end the restore lock with `LOCK_UN`, print a summary to the terminal, and print the drop result object (section 8.8) to standard output.
 
 Steps 2 to 6 run on the CLI's context, which ends on the first `SIGINT` or `SIGTERM`. A read in step 4 or 6 that fails after that context ended declines with exit `4`. `SIGHUP` and `SIGQUIT` wait in the channel until step 5 or step 7. Steps 7 to 10 run on a context that cannot be cancelled. The CLI never ignores a stop signal, so step 9's Git starts with the default action for each.
@@ -739,7 +739,7 @@ Transaction. The record file holds `start`, one line for each ref that step 6 re
 
 Record:
 
-- The record is `<user cache directory>/agent-snap/drops/<UTC time>-<namespace>.txt`, where the user cache directory is Go's `os.UserCacheDir`. The Store creates the directory with mode 0700 and refuses one that is not a directory the user owns with mode 0700. It creates the file exclusively with mode 0600, and refuses a path inside the worktree as the FR-3 scratch rules refuse one.
+- The record is `<user cache directory>/agent-snap/drops/<UTC time>-<namespace>.txt`, where the user cache directory is Go's `os.UserCacheDir`. The time is the time of step 5 in the layout of a snapshot identifier's time, such as `20261104T120000.123456789Z`, so two drops in one second get two records. The Store creates the directory with mode 0700 and refuses one that is not a directory the user owns with mode 0700. It creates the file exclusively with mode 0600, and refuses a path inside the worktree as the FR-3 scratch rules refuse one.
 - Beside the record, with its name up to `.txt`, the Store creates `<name>.out` and `<name>.err` exclusively with mode 0600 for Git's standard output and standard error, and `<name>.hooks`, the empty hooks directory, with mode 0700.
 - The record holds only ref names, object IDs, and the transaction commands. Blink never removes the record, the stream files, or the hooks directory.
 - The prompt and the result name the record. A person recreates the dropped refs from it, one ref at a time, while their objects exist. A plain `git gc` can remove them at once when their pack is older than `gc.pruneExpire`.
@@ -756,7 +756,7 @@ Outcome. Step 10 puts each listed ref, which is each `delete` line, in one of th
 
 - `dropped` when Git exited 0 and no listed ref is `unchanged`.
 - `refused` when Git did not exit 0 and no listed ref is `absent`.
-- `unknown` in every other case, including a failed step-10 read.
+- `unknown` in every other case, including a failed step-10 read. After a failed step-10 read, `unchanged`, `changed`, and `absent` are 0 and `left` is absent, because no state was read.
 - A `refused` outcome can follow a deleted `latest` in one case. Git is killed during its commit after it deleted `latest` and before it deleted any item, and a create writes a new `latest` before step 10 reads it.
 - `error` holds Git's standard error, cut to its first 4096 bytes and repaired as FR-14 repairs text. It is present exactly when Git did not exit 0.
 
@@ -1145,7 +1145,7 @@ Printed by the CLI `drop` command (FR-18) to standard output. No JSONL method re
   "outcome": "dropped",
   "namespace": "8d5f19d9c5ed5d2f",
   "digest": "9e8d7c6b...",
-  "record": "/home/dev/.cache/agent-snap/drops/20261104T120000Z-8d5f19d9c5ed5d2f.txt",
+  "record": "/home/dev/.cache/agent-snap/drops/20261104T120000.123456789Z-8d5f19d9c5ed5d2f.txt",
   "git_exit": 0,
   "totals": {"listed": 2, "unchanged": 0, "changed": 0, "absent": 2}
 }
@@ -1166,7 +1166,7 @@ Printed by the CLI `drop` command (FR-18) to standard output. No JSONL method re
 
 The CLI checks its own result before it prints it, and exits `3` when a check fails:
 
-- `unchanged` plus `changed` plus `absent` equals `listed`. Exactly one of `git_exit` and `git_signal` is present.
+- `unchanged` plus `changed` plus `absent` equals `listed`, or the outcome is `unknown` and all three are 0. Exactly one of `git_exit` and `git_signal` is present.
 - `outcome` is `dropped` only when `git_exit` is 0 and `unchanged` is 0, and `refused` only when `git_exit` is not 0 and `absent` is 0.
 
 ## 9. Safety and Reliability Requirements
