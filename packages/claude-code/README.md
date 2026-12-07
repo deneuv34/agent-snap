@@ -20,7 +20,13 @@ The plugin:
   escapes when it holds a control character, a double quote, or a backslash,
   so a file name cannot forge a line;
 - records host `claude-code` and source `session-start`, `agent-stop`, or
-  `tool` on each snapshot. No session identifier is stored.
+  `tool` on each snapshot. No session identifier is stored;
+- ships three Agent Skills under `skills/` in the plugin root, discovered by
+  Claude Code automatically:
+  - `agent-snap` for working-tree checkpoints and timeline inspection;
+  - `agent-snap-review` for paged, FR-14 cited diff reviews;
+  - `agent-snap-restore-plan` for read-only restore previews and namespace
+    retention reports.
 
 Claude Code names the tools `mcp__plugin_agent-snap_agent-snap__<tool>`, for
 example `mcp__plugin_agent-snap_agent-snap__agent_snap_list`. Use those names

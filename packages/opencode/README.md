@@ -31,6 +31,13 @@ working. See the repository README for full details.
   forge a line.
 - Every snapshot records host `opencode` and source `session-start`,
   `session-idle`, or `tool`. No session identifier is stored.
+- Ships three Agent Skills under `skills/`: `agent-snap` (working-tree
+  checkpoints and timeline inspection), `agent-snap-review` (paged, FR-14 cited
+  diff reviews), and `agent-snap-restore-plan` (read-only restore previews and
+  namespace retention reports). OpenCode 1.x discovers them automatically
+  through the plugin's `config` hook (which appends the bundled `skills/`
+  directory to `config.skills.paths`), and OpenCode 2.x registers them
+  automatically during `setup` through `host.skill.transform`.
 
 Enable in `opencode.json(c)`:
 

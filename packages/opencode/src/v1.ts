@@ -1,7 +1,10 @@
 import { tool } from "@opencode-ai/plugin"
-import type { Hooks, Plugin } from "@opencode-ai/plugin"
+import type { Config, Hooks, Plugin } from "@opencode-ai/plugin"
 import { SnapClient } from "@agent-snap/core"
+import { SKILLS_DIR } from "./skills.js"
 import { createAgentSnap, DESCRIPTIONS, DIFF_BOUNDS, RESTORE_PLAN_BOUNDS, RETENTION_REPORT_BOUNDS, type AgentSnapDeps } from "./snapshots.js"
+
+type ConfigWithSkills = Config & { skills?: { paths?: string[] } }
 
 export interface AgentSnapPluginDeps extends AgentSnapDeps {
   directory: string
@@ -11,6 +14,12 @@ export function createAgentSnapPlugin(deps: AgentSnapPluginDeps): Hooks {
   const snap = createAgentSnap(deps)
 
   return {
+    config: async (input) => {
+      const cfg = input as ConfigWithSkills
+      cfg.skills ??= {}
+      cfg.skills.paths ??= []
+      if (!cfg.skills.paths.includes(SKILLS_DIR)) cfg.skills.paths.push(SKILLS_DIR)
+    },
     event: async ({ event }) => {
       if (event.type === "session.created") {
         snap.sessionCreated(event.properties.info.id, event.properties.info.directory || deps.directory)

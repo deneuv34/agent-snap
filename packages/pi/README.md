@@ -5,8 +5,9 @@ Blink extension for **Pi Coding Agent** (pi.dev,
 package name stays `@agent-snap/pi`, so an existing Pi configuration keeps
 working.
 
-The package declares `pi.extensions: ["dist/extension.js"]` in its
-`package.json`, which Pi's extension discovery reads. The extension:
+The package declares `pi.extensions: ["dist/extension.js"]` and
+`pi.skills: ["skills"]` in its `package.json`, which Pi's package discovery
+reads. The extension:
 
 - takes a baseline snapshot at `session_start` (awaited as a barrier — the
   session does not proceed until the baseline completes),
@@ -28,7 +29,12 @@ The package declares `pi.extensions: ["dist/extension.js"]` in its
 - registers `agent-snap-create`, `agent-snap-list`, `agent-snap-get <id>`, and
   `agent-snap-diff <from> <to>` commands,
 - records host `pi` and source `session-start`, `agent-settled`, `tool`, or
-  `command` on each snapshot. No session identifier is stored.
+  `command` on each snapshot. No session identifier is stored,
+- ships three Agent Skills under `skills/` (declared in `pi.skills`):
+  - `agent-snap` for working-tree checkpoints and timeline inspection,
+  - `agent-snap-review` for paged, FR-14 cited diff reviews,
+  - `agent-snap-restore-plan` for read-only restore previews and namespace
+    retention reports.
 
 ## Install
 
