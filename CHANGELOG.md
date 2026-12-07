@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- `SnapClient.restore(confirmation, options?)` applies one confirmed restore
+  (FR-16). It starts its own `agent-snap serve --restore` process, under the
+  guardian in a restore mode that never tears down a started write, and it
+  never uses the shared transport. It sends `ping` first, so a binary that
+  predates the entry rejects with `SnapRestoreUnsupportedError` and receives no
+  request. It resolves with the validated restore result object for `applied`
+  and `already_applied`, and rejects with `SnapRestoreIncompleteError`, which
+  carries the result, for `stopped` and `unknown`. Once the request is sent, an
+  exit with no response, a line the client cannot read, and a result that
+  breaks section 8.6 reject with `SnapRestoreOutcomeUnknownError`. Its message
+  names the backup and says that a write may still be running. An abort or a
+  timeout before the request is sent tears the process down. After that, the
+  client sends one `SIGTERM`, which the core honors only before the write, and
+  waits for the answer. `close()` waits for a restore whose request was sent,
+  and rejects with the stop recipe when that restore is still running. The
+  method is not on `SnapLike`, and it refuses on Windows before it starts a
+  process. It takes only a confirmation that the package mints. Nothing mints
+  one yet, so no host or tool can restore. See docs/DIAGNOSTICS.md.
 - Antigravity CLI (`agy`) is the fourth first-class host, through the new
   `@agent-snap/agy` plugin. A `SessionStart` hook takes a `session-start`
   baseline and prints `{}` on stdout, and a synchronous `Stop` hook takes an
