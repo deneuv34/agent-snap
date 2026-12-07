@@ -37,12 +37,12 @@ These are non-negotiable. Capture, list, and inspect must never modify `HEAD`, t
 ## Architecture
 
 ```text
-OpenCode plugin ────┐
-Pi extension ───────┼─ packages/core SnapClient ─ JSONL stdin/stdout ─ cmd/agent-snap
-Claude Code plugin ─┘         │                         │
-                              │                         ├─ internal/protocol
-                              │                         └─ internal/snapshot ─ Git plumbing
-                              └─ coalesce + process teardown
+OpenCode plugin ────────┐
+Pi extension ───────────┼─ packages/core SnapClient ─ JSONL stdin/stdout ─ cmd/agent-snap
+Claude Code plugin ─────┤         │                         │
+Antigravity CLI plugin ─┘         │                         ├─ internal/protocol
+                                  │                         └─ internal/snapshot ─ Git plumbing
+                                  └─ coalesce + process teardown
 ```
 
 | Layer | Owns |
@@ -51,7 +51,7 @@ Claude Code plugin ─┘         │                         │
 | `internal/protocol` | Strict JSONL parse, unknown-key rejection, dispatch, error codes. |
 | `internal/snapshot` | Repo discovery, scratch index, hidden refs, dedup, list/get, diff evidence repository. |
 | `packages/core` | Typed client, result validation, cancellation, process-tree teardown, host tool text. |
-| `packages/opencode`, `packages/pi`, `packages/claude-code` | Host lifecycle and tools. No Git, no protocol parsing. |
+| `packages/opencode`, `packages/pi`, `packages/claude-code`, `packages/agy` | Host lifecycle, tools, and skills. No Git, no protocol parsing. |
 
 New capability order: spec (`docs/BLINK_SPEC.md`) → `Store` → protocol → `types` / `SnapClient` validation → CLI → host tools last.
 

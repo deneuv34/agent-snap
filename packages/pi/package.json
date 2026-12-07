@@ -15,10 +15,14 @@
   "pi": {
     "extensions": [
       "dist/extension.js"
+    ],
+    "skills": [
+      "skills"
     ]
   },
   "files": [
     "dist",
+    "skills",
     "README.md",
     "LICENSE"
   ],

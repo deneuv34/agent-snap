@@ -10,8 +10,8 @@ or the working tree. Snapshots live in hidden git refs
 branch`, and never collide with your real history.
 
 Blink ships as the `agent-snap` executable and the `@agent-snap/core`,
-`@agent-snap/opencode`, `@agent-snap/pi`, and `@agent-snap/claude-code`
-packages. Those names, the JSONL
+`@agent-snap/opencode`, `@agent-snap/pi`, `@agent-snap/claude-code`, and
+`@agent-snap/agy` packages. Those names, the JSONL
 methods, and the `refs/agent-snapshots/` refs stay as they are, so an existing
 configuration keeps working. [docs/NAMESPACE.md](docs/NAMESPACE.md) records
 that decision, with install and rollback steps.
@@ -36,8 +36,12 @@ that decision, with install and rollback steps.
      `agent-snap-create` / `agent-snap-list` / `agent-snap-get` /
      `agent-snap-diff` commands).
    - `@agent-snap/claude-code` is a Claude Code plugin. It takes a baseline at
-     `SessionStart` and a snapshot at every `Stop`, and serves the same six
-     tools from a stdio MCP server.
+     `SessionStart` and a snapshot at every `Stop`, serves the same six tools
+     from a stdio MCP server, and ships Blink skills under `skills/`.
+   - `@agent-snap/agy` is an Antigravity CLI (`agy`) plugin. It takes a
+     baseline at `SessionStart` and a snapshot at every `Stop`, serves the same
+     six tools from a stdio MCP server (resolving the default `cwd` from MCP
+     `roots/list`), and ships Blink skills under `skills/`.
 3. Every create builds a tree from a **temporary index**
    (`GIT_INDEX_FILE` pointing at a scratch file), so the real index is never
    written. The commit is created with `git commit-tree` against hidden refs —
@@ -60,7 +64,7 @@ feature, with a diagram for each.
 - git 2.30+
 - To use the adapters: Pi runs them on Node.js 22.19+ (the same floor as Pi
   Coding Agent), OpenCode runs them on its bundled Bun, and the Claude Code
-  plugin needs Node.js 22.19+ on `PATH`.
+  and Antigravity CLI plugins need Node.js 22.19+ on `PATH`.
 - To develop the adapters: Bun 1.4+, plus Node.js 22.19+ for the Node test
   run and pack-check.
 
@@ -138,8 +142,8 @@ Error codes: `-32700` parse error, `-32601` method not found,
 `source` and `host` are the snapshot's origin: what asked for it, and which
 integration sent the request. Each is a lowercase hyphenated token of at most
 64 characters. They are stored in the snapshot commit and returned by create,
-list, and get when present. The CLI records `source: cli`; the OpenCode, Pi,
-and Claude Code integrations record their own host and event. Origin is reported by the
+list, and get when present. The CLI records `source: cli`; the OpenCode, Pi, Claude Code, and
+Antigravity CLI integrations record their own host and event. Origin is reported by the
 caller, so treat it as a label, not evidence. No session identifiers are
 stored. See FR-13 in [`docs/BLINK_SPEC.md`](docs/BLINK_SPEC.md).
 
@@ -281,7 +285,10 @@ or copy the built package into `.opencode/plugins/`. The plugin:
   `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)`, and
   `agent_snap_retention_report(offset?, cwd?)` tools,
 - records host `opencode` and source `session-start`, `session-idle`, or
-  `tool` on each snapshot.
+  `tool` on each snapshot,
+- ships three Agent Skills under `skills/` (`agent-snap`, `agent-snap-review`,
+  and `agent-snap-restore-plan`), registered automatically through
+  `config.skills.paths` on 1.x and `host.skill.transform` on 2.x.
 
 Set `AGENT_SNAP_BIN` if the binary is not on `PATH`.
 
@@ -323,7 +330,9 @@ The extension:
 - registers `agent-snap-create`, `agent-snap-list`, `agent-snap-get <id>`, and
   `agent-snap-diff <from> <to>` commands,
 - records host `pi` and source `session-start`, `agent-settled`, `tool`, or
-  `command` on each snapshot.
+  `command` on each snapshot,
+- ships three Agent Skills under `skills/` (`agent-snap`, `agent-snap-review`,
+  and `agent-snap-restore-plan`), declared in `pi.skills`.
 
 Set `AGENT_SNAP_BIN` if the binary is not on `PATH`.
 
@@ -350,11 +359,45 @@ Or load a local build for one session with
   arguments of the other hosts. Claude Code names them
   `mcp__plugin_agent-snap_agent-snap__<tool>`,
 - records host `claude-code` and source `session-start`, `agent-stop`, or
-  `tool` on each snapshot.
+  `tool` on each snapshot,
+- ships three Agent Skills under `skills/` (`agent-snap`, `agent-snap-review`,
+  and `agent-snap-restore-plan`), discovered automatically by Claude Code.
 
 It ships as one self-contained bundle, because Claude Code copies plugins into
 its cache and installs npm dependencies only from a registry lockfile. Set
 `AGENT_SNAP_BIN` if the binary is not on `PATH`.
+
+### Antigravity CLI plugin
+
+Build the repository and install the plugin into Antigravity CLI (`agy`) from
+a local checkout:
+
+```sh
+bun install && bun run build
+agy plugin install packages/agy
+```
+
+Or copy a built package into a workspace at `.agents/plugins/agent-snap`. The
+plugin:
+
+- takes a `session-start` baseline at `SessionStart` and writes `{}` on stdout
+  so no extra step is injected. Antigravity finishes it before the first model
+  call,
+- takes an `agent-stop` snapshot synchronously at every `Stop` and writes
+  `{"decision":"allow"}` on stdout so the turn finishes cleanly,
+- exposes `agent_snap_create`, `agent_snap_list`, `agent_snap_get`,
+  `agent_snap_diff`, `agent_snap_restore_plan`, and
+  `agent_snap_retention_report` through a stdio MCP server (`agent-snap` in
+  `mcp_config.json`), resolving the default `cwd` from MCP `roots/list` because
+  Antigravity starts plugin MCP servers in `PLUGIN_ROOT`,
+- records host `agy` and source `session-start`, `agent-stop`, or `tool` on
+  each snapshot,
+- ships three Agent Skills under `skills/` (`agent-snap`, `agent-snap-review`,
+  and `agent-snap-restore-plan`), discovered automatically by Antigravity.
+
+It ships as one self-contained bundle (`dist/main.js`) with no runtime npm
+dependencies, because `agy plugin install` copies plugin files without running
+`npm install`. Set `AGENT_SNAP_BIN` if the binary is not on `PATH`.
 
 ## Development
 

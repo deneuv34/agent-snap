@@ -224,10 +224,11 @@ Hosts should log the resolved path, not spawn Git as a fallback.
 
 OpenCode and Pi log lifecycle failures so they do not crash the host (except
 Pi's session-start barrier, which still logs rather than throwing). The Claude
-Code hooks write each failure to stderr as `agent-snap: <reason> snapshot
-failed: <error>` and exit 0, and Claude Code writes that line to its debug
-log. Keep those messages to operation + error string. Do not attach snapshot
-`changed_files` arrays or diff `files` to telemetry.
+Code and Antigravity CLI hooks write each failure to stderr as
+`agent-snap: <reason> snapshot failed: <error>` and exit 0 (Antigravity hooks
+still print `{}` or `{"decision":"allow"}` on stdout). Keep those messages to
+operation + error string. Do not attach snapshot `changed_files` arrays or diff
+`files` to telemetry.
 
 ## Support bundle (safe)
 

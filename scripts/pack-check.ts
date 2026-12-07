@@ -117,7 +117,7 @@ function main(): void {
   try {
     // 1. Pack each workspace.
     const tarballs: Array<{ workspace: string; path: string }> = []
-    for (const workspace of ["@agent-snap/core", "@agent-snap/pi", "@agent-snap/opencode", "@agent-snap/claude-code"]) {
+    for (const workspace of ["@agent-snap/core", "@agent-snap/pi", "@agent-snap/opencode", "@agent-snap/claude-code", "@agent-snap/agy"]) {
       const dir = join(root, "packages", workspace.slice("@agent-snap/".length))
       const output = run("bun", ["pm", "pack", "--destination", work, "--quiet"], dir)
       const path = output.trim().split("\n").pop()?.trim() ?? ""
@@ -131,7 +131,11 @@ function main(): void {
     }))
     checkDocumentedNames(root, packed, run(bin, []))
 
-    // 2. Validate tarball contents (host entry present, stale files absent).
+    const expectedSkills = [
+      "skills/agent-snap/SKILL.md",
+      "skills/agent-snap-review/SKILL.md",
+      "skills/agent-snap-restore-plan/SKILL.md",
+    ]
     for (const { workspace, path } of tarballs) {
       const listing = run("tar", ["-tzf", path])
       if (workspace === "@agent-snap/opencode") {
@@ -139,19 +143,31 @@ function main(): void {
           fail(`opencode tarball contains the stale plugin.ts artifact:\n${listing}`)
         }
         if (!listing.includes("package/dist/index.js")) fail("opencode tarball missing dist/index.js")
+        for (const skill of expectedSkills) {
+          if (!listing.includes(`package/${skill}`)) fail(`opencode tarball missing ${skill}`)
+        }
       }
       if (workspace === "@agent-snap/pi") {
         if (!listing.includes("package/dist/extension.js")) fail("pi tarball missing dist/extension.js")
         if (listing.includes("orca-plugin.json")) fail("pi tarball still contains the removed orca manifest")
+        for (const skill of expectedSkills) {
+          if (!listing.includes(`package/${skill}`)) fail(`pi tarball missing ${skill}`)
+        }
       }
       if (workspace === "@agent-snap/core") {
         if (!listing.includes("package/dist/index.js")) fail("core tarball missing dist/index.js")
       }
       if (workspace === "@agent-snap/claude-code") {
-        for (const file of [".claude-plugin/plugin.json", "hooks/hooks.json", ".mcp.json", "dist/main.js"]) {
+        for (const file of [".claude-plugin/plugin.json", "hooks/hooks.json", ".mcp.json", "dist/main.js", ...expectedSkills]) {
           if (!listing.includes(`package/${file}`)) fail(`claude-code tarball missing ${file}`)
         }
         if (listing.includes("package/src/")) fail(`claude-code tarball ships sources:\n${listing}`)
+      }
+      if (workspace === "@agent-snap/agy") {
+        for (const file of ["plugin.json", "hooks.json", "mcp_config.json", "dist/main.js", ...expectedSkills]) {
+          if (!listing.includes(`package/${file}`)) fail(`agy tarball missing ${file}`)
+        }
+        if (listing.includes("package/src/")) fail(`agy tarball ships sources:\n${listing}`)
       }
     }
 
@@ -189,6 +205,40 @@ function main(): void {
     }
     rmSync(pluginRepo, { recursive: true, force: true })
 
+    // 2c. Antigravity copies a plugin into its plugin directory without running
+    // npm install, so the packed @agent-snap/agy plugin must run from a bare
+    // extraction with no node_modules anywhere above it.
+    const agyTarball = tarballs.find((t) => t.workspace === "@agent-snap/agy")?.path ?? fail("agy tarball missing")
+    const agyParent = join(work, "agy-plugin")
+    mkdirSync(agyParent)
+    run("tar", ["-xzf", agyTarball, "-C", agyParent])
+    const agyRoot = join(agyParent, "package")
+    const agyPkg = JSON.parse(readFileSync(join(agyRoot, "package.json"), "utf8")) as { dependencies?: object }
+    if (agyPkg.dependencies !== undefined) fail(`agy plugin declares runtime dependencies: ${JSON.stringify(agyPkg.dependencies)}`)
+    for (const file of ["hooks.json", "mcp_config.json"]) {
+      if (!readFileSync(join(agyRoot, file), "utf8").includes("./dist/main.js")) fail(`agy ${file} does not run ./dist/main.js`)
+    }
+    const agyRepo = mkdtempSync(join(tmpdir(), "pack-check-agy-repo-"))
+    const agyGit = (args: string[]) => run("git", ["-c", "user.name=Pack Check", "-c", "user.email=t@e.c", ...args], agyRepo)
+    agyGit(["init", "-b", "main"])
+    writeFileSync(join(agyRepo, "file.txt"), "initial\n")
+    agyGit(["add", "file.txt"])
+    agyGit(["commit", "-m", "initial"])
+    const agyHook = spawnSync("node", [join(agyRoot, "dist", "main.js"), "hook"], {
+      cwd: agyRoot,
+      encoding: "utf8",
+      input: JSON.stringify({ conversationId: "pack-check", hookEventName: "SessionStart", cwd: agyRepo, workspacePaths: [agyRepo] }),
+      env: { ...process.env, AGENT_SNAP_BIN: bin },
+    })
+    if (agyHook.status !== 0 || agyHook.stdout !== "{}\n" || !agyHook.stderr.includes("session-start snapshot")) {
+      fail(`packed agy hook did not snapshot: status=${agyHook.status} stdout=${agyHook.stdout} stderr=${agyHook.stderr}`)
+    }
+    const agyList = JSON.parse(run(bin, ["list", "--cwd", agyRepo])) as { snapshots: Array<{ reason: string; source?: string; host?: string }> }
+    if (JSON.stringify(agyList.snapshots.map(({ reason, source, host }) => [reason, source, host])) !== JSON.stringify([["session-start", "session-start", "agy"]])) {
+      fail(`packed agy hook left unexpected snapshots: ${JSON.stringify(agyList)}`)
+    }
+    rmSync(agyRepo, { recursive: true, force: true })
+
     // 3. Install the tarballs plus the pi peer dependency into a clean project,
     //    with npm because that is how Pi installs packages.
     const project = join(work, "project")
@@ -208,7 +258,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createRequire } from "node:module"
 import { SnapClient } from "@agent-snap/core"
-import { discoverAndLoadExtensions } from "@earendil-works/pi-coding-agent"
+import { discoverAndLoadExtensions, loadSkillsFromDir } from "@earendil-works/pi-coding-agent"
 import * as opencodeEntry from "@agent-snap/opencode"
 
 const require = createRequire(import.meta.url)
@@ -257,12 +307,25 @@ const opencodeHooks = await opencodePlugin.server({ directory: repo })
 for (const tool of ["agent_snap_create", "agent_snap_list", "agent_snap_get", "agent_snap_diff"]) {
   if (!opencodeHooks.tool?.[tool]) throw new Error("opencode 1.x hooks missing tool: " + tool)
 }
+const ocConfig = {}
+await opencodeHooks.config?.(ocConfig)
+if (!Array.isArray(ocConfig.skills?.paths) || ocConfig.skills.paths.length !== 1) {
+  throw new Error("opencode 1.x config hook did not register skills dir: " + JSON.stringify(ocConfig))
+}
 await opencodeHooks.dispose()
 
 // pi tarball: manifest inside the packed tarball survives npm install
 const piPkg = require("@agent-snap/pi/package.json")
 if (JSON.stringify(piPkg.pi?.extensions) !== JSON.stringify(["dist/extension.js"])) {
   throw new Error("pi manifest lost in packing: " + JSON.stringify(piPkg.pi))
+}
+if (JSON.stringify(piPkg.pi?.skills) !== JSON.stringify(["skills"])) {
+  throw new Error("pi skills manifest lost in packing: " + JSON.stringify(piPkg.pi))
+}
+const piPkgRoot = require.resolve("@agent-snap/pi/package.json").replace(/package\\.json$/, "")
+const piSkills = loadSkillsFromDir({ dir: join(piPkgRoot, "skills"), source: "package" })
+if (piSkills.diagnostics.length > 0 || piSkills.skills.map((s) => s.name).sort().join(",") !== "agent-snap,agent-snap-restore-plan,agent-snap-review") {
+  throw new Error("pi packed skills failed to load: " + JSON.stringify(piSkills))
 }
 
 // pi tarball: official loader validates the packed entry via a configured path

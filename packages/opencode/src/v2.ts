@@ -1,5 +1,6 @@
 import type { Plugin } from "@opencode/plugin"
 import { SnapClient } from "@agent-snap/core"
+import { loadBundledSkills, type BundledSkill } from "./skills.js"
 import { createAgentSnap, DESCRIPTIONS, DIFF_BOUNDS, RESTORE_PLAN_BOUNDS, RETENTION_REPORT_BOUNDS, type AgentSnap, type AgentSnapDeps } from "./snapshots.js"
 
 /** The parts of the OpenCode 2.x plugin context the adapter uses. */
@@ -7,10 +8,13 @@ export interface AgentSnapHost {
   readonly event: Pick<Plugin.Context["event"], "subscribe">
   readonly tool: Pick<Plugin.Context["tool"], "transform">
   readonly session: Pick<Plugin.Context["session"], "get">
+  readonly skill?: Pick<Plugin.Context["skill"], "transform">
 }
 
 type ToolEditor = Parameters<Parameters<Plugin.Context["tool"]["transform"]>[0]>[0]
 type ToolContext = Parameters<Parameters<ToolEditor["add"]>[0]["execute"]>[1]
+type SkillEditor = Parameters<Parameters<Plugin.Context["skill"]["transform"]>[0]>[0]
+type SkillInfo = Parameters<SkillEditor["add"]>[0]
 type Input = Readonly<Record<string, unknown>>
 
 const SESSION_EVENTS = ["session.created", "session.idle", "session.status", "session.deleted"] as const
@@ -163,6 +167,20 @@ function registerTools(editor: ToolEditor, snap: AgentSnap, cwdOf: (cwd: string 
   })
 }
 
+function registerSkills(editor: SkillEditor, skills: readonly BundledSkill[]) {
+  for (const skill of skills) {
+    if (editor.get(skill.id) !== undefined) continue
+    editor.add({
+      id: skill.id as SkillInfo["id"],
+      name: skill.name as SkillInfo["name"],
+      description: skill.description,
+      autoinvoke: true,
+      path: skill.path as SkillInfo["path"],
+      content: skill.content,
+    })
+  }
+}
+
 export async function setupAgentSnap(host: AgentSnapHost, deps: AgentSnapDeps): Promise<Plugin.Cleanup> {
   const snap = createAgentSnap(deps)
   const log = deps.log ?? (() => {})
@@ -193,6 +211,10 @@ export async function setupAgentSnap(host: AgentSnapHost, deps: AgentSnapDeps): 
 
   try {
     await host.tool.transform((editor) => registerTools(editor, snap, cwdOf))
+    if (host.skill !== undefined) {
+      const skills = loadBundledSkills()
+      await host.skill.transform((editor) => registerSkills(editor, skills))
+    }
   } catch (err) {
     await cleanup()
     throw err
