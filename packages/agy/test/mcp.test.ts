@@ -1,6 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import {
   SnapRetentionReportUnsupportedError,
@@ -171,7 +172,7 @@ test("non-object capabilities.roots stays unsupported and does not query roots/l
 
 test("roots/list handshake resolves workspace cwd, awaits pending roots, and decodes percent-encoded file URIs", async () => {
   const h = harness({ cwd: "/plugin-root" })
-  const workspace = "/tmp/agent snap workspace/repo one"
+  const workspace = resolve("/tmp/agent snap workspace/repo one")
   h.send({ id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: { roots: { listChanged: true } } } })
   h.send({ method: "notifications/initialized" })
 
@@ -222,11 +223,11 @@ test("notifications/roots/list_changed refreshes the workspace root for subseque
   h.send({ id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: { roots: { listChanged: true } } } })
   h.send({ method: "notifications/initialized" })
   const firstReq = h.out[1] as { id: string }
-  h.send({ id: firstReq.id, result: { roots: [{ uri: pathToFileURL("/tmp/ws-a").href }] } })
+  h.send({ id: firstReq.id, result: { roots: [{ uri: pathToFileURL(resolve("/tmp/ws-a")).href }] } })
 
   h.send(callTool(2, "agent_snap_list"))
   await sleep(0)
-  assert.equal(h.calls[0].cwd, "/tmp/ws-a")
+  assert.equal(h.calls[0].cwd, resolve("/tmp/ws-a"))
 
   h.send({ method: "notifications/roots/list_changed" })
   const secondReq = h.out.at(-1) as { id: string; method: string }
@@ -237,10 +238,10 @@ test("notifications/roots/list_changed refreshes the workspace root for subseque
   await sleep(0)
   assert.equal(h.calls.length, 1)
 
-  h.send({ id: secondReq.id, result: { roots: [{ uri: pathToFileURL("/tmp/ws-b").href }] } })
+  h.send({ id: secondReq.id, result: { roots: [{ uri: pathToFileURL(resolve("/tmp/ws-b")).href }] } })
   await sleep(0)
   assert.equal(h.calls.length, 2)
-  assert.equal(h.calls[1].cwd, "/tmp/ws-b")
+  assert.equal(h.calls[1].cwd, resolve("/tmp/ws-b"))
 })
 
 test("a superseding notifications/roots/list_changed resolves earlier waiters with the newer root and ignores stale responses", async () => {
@@ -253,14 +254,14 @@ test("a superseding notifications/roots/list_changed resolves earlier waiters wi
   h.send({ method: "notifications/roots/list_changed" })
   const secondReq = h.out[2] as { id: string }
 
-  h.send({ id: firstReq.id, result: { roots: [{ uri: pathToFileURL("/tmp/stale").href }] } })
+  h.send({ id: firstReq.id, result: { roots: [{ uri: pathToFileURL(resolve("/tmp/stale")).href }] } })
   await sleep(0)
   assert.equal(h.calls.length, 0, "stale roots response must be ignored")
 
-  h.send({ id: secondReq.id, result: { roots: [{ uri: pathToFileURL("/tmp/fresh").href }] } })
+  h.send({ id: secondReq.id, result: { roots: [{ uri: pathToFileURL(resolve("/tmp/fresh")).href }] } })
   await sleep(0)
   assert.equal(h.calls.length, 1)
-  assert.equal(h.calls[0].cwd, "/tmp/fresh")
+  assert.equal(h.calls[0].cwd, resolve("/tmp/fresh"))
 })
 
 test("roots fallback handles empty roots, JSON-RPC errors, timeout, and unmatched responses without emitting -32600", async () => {
@@ -290,13 +291,13 @@ test("roots fallback handles empty roots, JSON-RPC errors, timeout, and unmatche
 
     h.send({ method: "notifications/roots/list_changed" })
     const req2 = h.out.at(-1) as { id: string }
-    h.send({ id: req2.id, result: { roots: [{ uri: pathToFileURL("/tmp/known").href }] } })
+    h.send({ id: req2.id, result: { roots: [{ uri: pathToFileURL(resolve("/tmp/known")).href }] } })
     h.send({ method: "notifications/roots/list_changed" })
     const req3 = h.out.at(-1) as { id: string }
     h.send({ id: req3.id, error: { code: -32603, message: "temporary failure" } })
     h.send(callTool(3, "agent_snap_list"))
     await sleep(0)
-    assert.equal(h.calls[1].cwd, "/tmp/known")
+    assert.equal(h.calls[1].cwd, resolve("/tmp/known"))
   }
 
   {
@@ -318,7 +319,7 @@ test("notifications/cancelled aborts a call waiting on pending roots/list withou
 
   h.send(callTool(9, "agent_snap_list"))
   h.send({ method: "notifications/cancelled", params: { requestId: 9, reason: "user cancel" } })
-  h.send({ id: req.id, result: { roots: [{ uri: pathToFileURL("/tmp/ws").href }] } })
+  h.send({ id: req.id, result: { roots: [{ uri: pathToFileURL(resolve("/tmp/ws")).href }] } })
   await sleep(0)
 
   assert.equal(h.calls.length, 0)
