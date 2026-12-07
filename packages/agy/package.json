@@ -1,0 +1,39 @@
+{
+  "name": "@agent-snap/agy",
+  "version": "0.1.0",
+  "description": "Blink plugin for Antigravity CLI (agy): baseline snapshot at SessionStart, snapshot at Stop, read-only snapshot tools over MCP, and Blink skills",
+  "type": "module",
+  "files": [
+    "plugin.json",
+    "hooks.json",
+    "mcp_config.json",
+    "skills",
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "bun build src/main.ts --target=node --format=esm --outfile=dist/main.js",
+    "prepack": "bun run build"
+  },
+  "devDependencies": {
+    "@agent-snap/core": "0.1.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "keywords": [
+    "agy",
+    "antigravity",
+    "blink",
+    "agent-snap",
+    "snapshot",
+    "git",
+    "working-tree",
+    "coding-agent"
+  ]
+}

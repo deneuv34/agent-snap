@@ -1,0 +1,6 @@
+{
+  "agent-snap": {
+    "SessionStart": [{ "type": "command", "command": "node ./dist/main.js hook", "timeout": 60 }],
+    "Stop": [{ "type": "command", "command": "node ./dist/main.js hook", "timeout": 60 }]
+  }
+}

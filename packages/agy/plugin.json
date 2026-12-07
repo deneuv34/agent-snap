@@ -1,0 +1,8 @@
+{
+  "name": "agent-snap",
+  "version": "0.1.0",
+  "description": "Blink: zero-impact Git working-tree snapshots for Antigravity CLI sessions. A baseline at session start, a checkpoint after every turn, read-only snapshot tools, and workflow skills.",
+  "license": "MIT",
+  "repository": "https://github.com/deneuv34/agent-snap",
+  "keywords": ["snapshot", "git", "checkpoint", "working-tree"]
+}
