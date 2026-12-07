@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Blink feature diagrams</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    :root {
+      --color-paper: #f5f5f5;
+      --color-ink: #2d3142;
+      --color-muted: #4f5d75;
+      --color-soft: #5a6580;
+      --color-accent: #bf4520;
+      --color-rule: rgba(45,49,66,0.12);
+      --color-rule-solid: #bfc0c0;
+      --font-sans: 'Geist', system-ui, sans-serif;
+      --font-serif: 'Instrument Serif', 'Noto Serif', serif;
+      --font-mono: 'Geist Mono', ui-monospace, monospace;
+    }
+    body { margin: 0; padding: 56px 32px 80px; color: var(--color-ink); background: var(--color-paper); font-family: var(--font-sans); }
+    .wrap { max-width: 960px; margin: 0 auto; }
+    .eyebrow { margin: 0 0 8px; color: var(--color-muted); font: 500 12px/1.4 var(--font-mono); letter-spacing: .18em; text-transform: uppercase; }
+    h1 { margin: 0 0 12px; font: 400 40px/1.1 var(--font-serif); }
+    .lede { max-width: 640px; margin: 0 0 24px; color: var(--color-muted); font: 400 15px/1.55 var(--font-sans); }
+    .progress { display: flex; align-items: center; gap: 16px; margin: 0 0 32px; color: var(--color-muted); font: 500 12px/1.4 var(--font-mono); }
+    .cells { display: flex; gap: 4px; }
+    .cell { width: 16px; height: 8px; border: 1px solid var(--color-rule-solid); border-radius: 2px; }
+    .cell.on { background: var(--color-ink); border-color: var(--color-ink); }
+    ol { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--color-ink); }
+    .feature { display: grid; grid-template-columns: 48px 1fr auto; gap: 0 20px; padding: 20px 0; border-bottom: 1px solid var(--color-rule); }
+    .num { padding-top: 3px; color: var(--color-soft); font: 500 13px/1.4 var(--font-mono); }
+    .drawn .num { color: var(--color-ink); }
+    .title { margin: 0; color: var(--color-muted); font: 600 17px/1.35 var(--font-sans); }
+    .drawn .title { color: var(--color-ink); }
+    .title a { color: inherit; text-decoration: none; }
+    .sentence { max-width: 620px; margin: 6px 0 10px; color: var(--color-muted); font: 400 14px/1.55 var(--font-sans); }
+    code { font: 400 12.5px/1 var(--font-mono); color: var(--color-ink); }
+    .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0; color: var(--color-soft); font: 400 11px/1.4 var(--font-mono); }
+    .chip { padding: 2px 6px; border: 1px solid var(--color-rule-solid); border-radius: 2px; color: var(--color-ink); }
+    .chip-designed { border: 1px dashed var(--color-ink); }
+    .actions { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font: 500 12px/1.4 var(--font-mono); white-space: nowrap; }
+    .actions a { display: inline-flex; gap: 6px; align-items: center; min-height: 32px; color: var(--color-ink); text-decoration: none; }
+    .actions .open { padding: 0 12px; border: 1px solid var(--color-ink); border-radius: 4px; }
+    .pending { display: inline-flex; align-items: center; min-height: 32px; color: var(--color-soft); }
+    a:hover { color: var(--color-accent); border-color: var(--color-accent); }
+    a:focus-visible { outline: 3px solid var(--color-accent); outline-offset: 2px; }
+    @media (max-width: 640px) {
+      .feature { grid-template-columns: 36px 1fr; }
+      .actions { grid-column: 2; flex-direction: row; align-items: center; gap: 16px; margin-top: 8px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <p class="eyebrow">Blink · motion design</p>
+    <h1>Feature diagrams</h1>
+    <p class="lede">One step diagram per feature. Each step adds one beat of the feature, and the list under each diagram gives the caption for each beat.</p>
+    <div class="progress"><span class="cells" aria-hidden="true"><span class="cell" title="01 How Blink fits together"></span><span class="cell" title="02 When snapshots happen"></span><span class="cell on" title="03 Capture without touching Git state"></span><span class="cell" title="04 Unchanged trees are reused"></span><span class="cell" title="05 One timeline per worktree"></span><span class="cell" title="06 Concurrent creates stay linear"></span><span class="cell" title="07 Browse the timeline"></span><span class="cell" title="08 Diff two snapshots as evidence"></span><span class="cell" title="09 Preview a restore"></span><span class="cell on" title="10 Confirmed restore"></span><span class="cell" title="11 What snapshots hold, and who can drop them"></span><span class="cell" title="12 A strict JSONL protocol"></span><span class="cell" title="13 One validated, cancellable client"></span></span><span>2 of 13 drawn</span></div>
+    <ol>
+      <li class="feature" id="overview">
+        <span class="num">01</span>
+        <div>
+          <h2 class="title">How Blink fits together</h2>
+          <p class="sentence">An agent host asks one Go core for snapshots over a JSONL pipe, and only that core runs Git.</p>
+          <p class="meta"><span>Architecture</span><span>FR-8 · FR-9 · FR-10 · FR-11</span><span class="chip">Shipped</span></p>
+        </div>
+        <div class="actions"><span class="pending">Not drawn yet</span></div>
+      </li>
+      <li class="feature" id="lifecycle">
+        <span class="num">02</span>
+        <div>
+          <h2 class="title">When snapshots happen</h2>
+          <p class="sentence">A host takes a baseline when the session starts and one snapshot when the agent settles, however many idle events arrive.</p>
+          <p class="meta"><span>Timeline</span><span>FR-11</span><span class="chip">Shipped</span></p>
+        </div>
+        <div class="actions"><span class="pending">Not drawn yet</span></div>
+      </li>
+      <li class="feature drawn" id="capture">
+        <span class="num">03</span>
+        <div>
+          <h2 class="title"><a href="03-capture.html">Capture without touching Git state</a></h2>
+          <p class="sentence">Blink records the working tree through a scratch index outside the repository into a hidden ref, and never writes your real index, HEAD, or branches.</p>
+          <p class="meta"><span>Architecture · Secure paved road</span><span>FR-2 · FR-3</span><span class="chip">Shipped</span></p>
+        </div>
+        <div class="actions"><a class="open" href="03-capture.html">Open diagram <span aria-hidden="true">→</span></a></div>
+      </li>
+      <li class="feature" id="dedup">
+        <span class="num">04</span>
+        <div>
+          <h2 class="title">Unchanged trees are reused</h2>
+          <p class="sentence">When the captured tree equals the latest snapshot's tree, Blink returns that snapshot with <code>reused: true</code> and makes no commit.</p>
+          <p class="meta"><span>Flowchart</span><span>FR-5</span><span class="chip">Shipped</span></p>
+        </div>
+        <div class="actions"><span class="pending">Not drawn yet</span></div>
+      </li>
+      <li class="feature" id="worktrees">
+        <span class="num">05</span>
+        <div>
+          <h2 class="title">One timeline per worktree</h2>
+          <p class="sentence">Each worktree's snapshots live under a namespace derived from its own Git directory, so linked worktrees never share a timeline.</p>
+          <p class="meta"><span>Nested</span><span>FR-4 · FR-12</span><span class="chip">Shipped</span></p>
+        </div>
+        <div class="actions"><span class="pending">Not drawn yet</span></div>
+      </li>
+      <li class="feature" id="concurrency">
+        <span class="num">06</span>
+        <div>
+          <h2 class="title">Concurrent creates stay linear</h2>
+          <p class="sentence">When two creates race, a compare-and-swap on <code>latest</code> lets one win, and the other re-reads and retries on top, so the chain stays a straight line.</p>
+          <p class="meta"><span>Sequence</span><span>FR-6</span><span class="chip">Shipped</span></p>
+        </div>
+        <div class="actions"><span class="pending">Not drawn yet</span></div>
+      </li>
+      <li class="feature" id="inspect">
+        <span class="num">07</span>
+        <div>
+          <h2 class="title">Browse the timeline</h2>
+          <p class="sentence">List shows snapshots newest first, get opens one with its commit, tree, parent, and changed files, and origin labels say what asked for it.</p>
+          <p class="meta"><span>Git graph</span><span>FR-7 · FR-12 · FR-13</span><span class="chip">Shipped</span></p>
+        </div>
+        <div class="actions"><span class="pending">Not drawn yet</span></div>
+      </li>
+      <li class="feature" id="diff">
+        <span class="num">08</span>
+        <div>
+          <h2 class="title">Diff two snapshots as evidence</h2>
+          <p class="sentence">Blink diffs two snapshots inside a private evidence repository, so configuration and attributes cannot change the result, and it pages the result within fixed budgets.</p>
+          <p class="meta"><span>Architecture · Secure paved road</span><span>FR-14</span><span class="chip">Shipped</span></p>
+        </div>
+        <div class="actions"><span class="pending">Not drawn yet</span></div>
+      </li>
+      <li class="feature" id="restore-plan">
+        <span class="num">09</span>
+        <div>
+          <h2 class="title">Preview a restore</h2>
+          <p class="sentence">A restore plan lists what restoring a snapshot would change, and what would block it, and writes nothing.</p>
+          <p class="meta"><span>Flowchart</span><span>FR-15</span><span class="chip">Shipped</span></p>
+        </div>
+        <div class="actions"><span class="pending">Not drawn yet</span></div>
+      </li>
+      <li class="feature drawn" id="restore-write">
+        <span class="num">10</span>
+        <div>
+          <h2 class="title"><a href="10-restore-write.html">Confirmed restore</a></h2>
+          <p class="sentence">After a person confirms a plan, the restore checks it again under a lock, then lets Git write only the planned files through a scratch index, never HEAD or the real index.</p>
+          <p class="meta"><span>State machine · Lifecycle phase map</span><span>FR-16</span><span class="chip chip-designed">Store built, not released</span></p>
+        </div>
+        <div class="actions"><a class="open" href="10-restore-write.html">Open diagram <span aria-hidden="true">→</span></a></div>
+      </li>
+      <li class="feature" id="retention">
+        <span class="num">11</span>
+        <div>
+          <h2 class="title">What snapshots hold, and who can drop them</h2>
+          <p class="sentence">The retention report lists every snapshot namespace without changing anything, and dropping one stays a person's job at a terminal.</p>
+          <p class="meta"><span>Swimlane</span><span>FR-17 · FR-18</span><span class="chip">Shipped</span><span class="chip chip-designed">Drop designed, not built</span></p>
+        </div>
+        <div class="actions"><span class="pending">Not drawn yet</span></div>
+      </li>
+      <li class="feature" id="protocol">
+        <span class="num">12</span>
+        <div>
+          <h2 class="title">A strict JSONL protocol</h2>
+          <p class="sentence"><code>agent-snap serve</code> answers each JSON line with one JSON line, rejects anything malformed with an exact code, and keeps serving.</p>
+          <p class="meta"><span>Sequence</span><span>FR-9</span><span class="chip">Shipped</span></p>
+        </div>
+        <div class="actions"><span class="pending">Not drawn yet</span></div>
+      </li>
+      <li class="feature" id="client">
+        <span class="num">13</span>
+        <div>
+          <h2 class="title">One validated, cancellable client</h2>
+          <p class="sentence"><code>SnapClient</code> starts the core once and reuses it, checks every answer, and on timeout or cancel tears down the whole process tree so no late snapshot appears.</p>
+          <p class="meta"><span>State machine · Lifecycle phase map</span><span>FR-10</span><span class="chip">Shipped</span></p>
+        </div>
+        <div class="actions"><span class="pending">Not drawn yet</span></div>
+      </li>
+    </ol>
+  </main>
+</body>
+</html>
