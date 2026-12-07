@@ -13,7 +13,7 @@ revision of that record and compatibility tests.
 | Surface | Value |
 | --- | --- |
 | Protocol / CLI (`agent-snap version`, `ping.version`) | `0.1.0` |
-| npm `@agent-snap/core`, `@agent-snap/opencode`, `@agent-snap/pi`, `@agent-snap/claude-code` | `0.1.0` |
+| npm `@agent-snap/core`, `@agent-snap/opencode`, `@agent-snap/pi`, `@agent-snap/claude-code`, `@agent-snap/agy` | `0.1.0` |
 | Release builds may override the Go version with `-ldflags "-X github.com/deneuv34/agent-snap/internal/protocol.Version=x.y.z"` | must match the npm version of the same release |
 
 ## CLI
@@ -411,9 +411,10 @@ add it.
 Hosts depend on `SnapLike` only. They do not spawn `agent-snap` themselves
 and do not invoke Git.
 
-The text exports are additive. Pi, OpenCode, and Claude Code build their tool
-text with them. Pi and OpenCode pin `@agent-snap/core` to their own version,
-and Claude Code bundles it, so the hosts of one release print the same text.
+The text exports are additive. Pi, OpenCode, Claude Code, and Antigravity CLI
+build their tool text with them. Pi and OpenCode pin `@agent-snap/core` to
+their own version, and Claude Code and Antigravity CLI bundle it, so the hosts
+of one release print the same text.
 
 ## OpenCode plugin (`@agent-snap/opencode`)
 
@@ -449,13 +450,13 @@ request fails closed.
 | `agent_snap_diff(from, to, offset?, max_patch_bytes?, cwd?)` | One page of the diff between two snapshots, as Git evidence text. Read-only. |
 | `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)` | One page of the restore plan for a snapshot, as Git evidence text. Read-only. Needs a binary that answers `snapshot.restore_plan`. Applies nothing. |
 | `agent_snap_retention_report(offset?, cwd?)` | One page of the retention report, as Git evidence text. Read-only. Needs a binary that answers `snapshot.retention_report`. Ends with a line for the person and registers no tool that deletes. |
+| Skills | Ships `agent-snap`, `agent-snap-review`, and `agent-snap-restore-plan` under `skills/`. OpenCode 1.x receives `skills/` via the `config` hook (`config.skills.paths`); OpenCode 2.x registers them via `host.skill.transform`. |
 
 ## Pi extension (`@agent-snap/pi`)
 
-Requires Pi Coding Agent `>= 0.84.0 < 2.0.0` and Node `>= 22.19`. The unit
-tests load the extension through Pi 1.4's own loader; pack-check loads the
-packed tarball through Pi 0.84.1, the floor of the range. Manifest key:
-`pi.extensions`.
+Requires Pi Coding Agent `>= 0.84.0 < 2.0.0` and Node `>= 22.19`. The unit tests load the extension through Pi 1.4's own loader; pack-check loads the
+packed tarball through Pi 0.84.1, the floor of the range. Manifest keys:
+`pi.extensions` and `pi.skills`.
 
 | Hook / tool / command | Behaviour |
 | --- | --- |
@@ -467,6 +468,7 @@ packed tarball through Pi 0.84.1, the floor of the range. Manifest key:
 | `agent_snap_retention_report(offset?, cwd?)` | Tool. One page of the retention report, as Git evidence text. Read-only. Needs a binary that answers `snapshot.retention_report`. Ends with a line for the person. Pi has no command for it and no tool or command that deletes. |
 | `agent-snap-create` / `agent-snap-list` / `agent-snap-get <id>` / `agent-snap-diff <from> <to>` | Commands. |
 | Origin | Host `pi`; source `session-start`, `agent-settled`, `tool`, or `command`. |
+| Skills | Ships `agent-snap`, `agent-snap-review`, and `agent-snap-restore-plan` under `skills/`, declared in `pi.skills`. |
 
 The packaged extension must expose `package.json` and `dist/` at the extension
 directory root. Pi does not recurse into wrapper `node_modules`.
@@ -489,6 +491,25 @@ from the npm package. The package is one bundle, `dist/main.js`, with
 | `agent_snap_retention_report(offset?, cwd?)` | MCP tool. One page of the retention report, as Git evidence text. Read-only. Needs a binary that answers `snapshot.retention_report`. Ends with a line for the person. No tool deletes. |
 | Arguments | The server checks each call against its tool's input schema and answers a call outside it with a tool error. |
 | Origin | Host `claude-code`; source `session-start`, `agent-stop`, or `tool`. |
+| Skills | Ships `agent-snap`, `agent-snap-review`, and `agent-snap-restore-plan` under `skills/` in the plugin root. |
+
+## Antigravity CLI plugin (`@agent-snap/agy`)
+
+Needs `node` 22.19 or later on `PATH`. The plugin (`plugin.json`) and its MCP
+server (`mcp_config.json`) are both named `agent-snap`. The package is one
+bundle, `dist/main.js`, with `@agent-snap/core` inside and no runtime npm
+dependencies.
+
+| Hook / tool | Behaviour |
+| --- | --- |
+| `SessionStart` | Baseline (`session-start`). Resolves `cwd` with fallback to `workspacePaths[0]`, logs to stderr, prints `{}` on stdout, and exits 0. |
+| `Stop` | Synchronous `agent-stop` snapshot, once per finished turn. Logs to stderr, prints `{"decision":"allow"}` on stdout, and exits 0. |
+| `agent_snap_create(reason?, cwd?)` / `agent_snap_list(cwd?, limit?)` / `agent_snap_get(id, cwd?)` / `agent_snap_diff(from, to, offset?, max_patch_bytes?, cwd?)` | MCP tools, with the text of the other hosts. Default `cwd` comes from MCP `roots/list` when the client advertises `capabilities.roots`, falling back to `process.cwd()`. |
+| `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)` | MCP tool. One page of the restore plan, as Git evidence text. Read-only. Needs a binary that answers `snapshot.restore_plan`. Applies nothing. |
+| `agent_snap_retention_report(offset?, cwd?)` | MCP tool. One page of the retention report, as Git evidence text. Read-only. Needs a binary that answers `snapshot.retention_report`. Ends with a line for the person. No tool deletes. |
+| Arguments | The server checks each call against its tool's input schema and answers a call outside it with a tool error. |
+| Origin | Host `agy`; source `session-start`, `agent-stop`, or `tool`. |
+| Skills | Ships `agent-snap`, `agent-snap-review`, and `agent-snap-restore-plan` under `skills/` in the plugin root. |
 
 ## Compatibility promises
 

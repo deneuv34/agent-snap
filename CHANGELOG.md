@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Antigravity CLI (`agy`) is the fourth first-class host, through the new
+  `@agent-snap/agy` plugin. A `SessionStart` hook takes a `session-start`
+  baseline and prints `{}` on stdout, and a synchronous `Stop` hook takes an
+  `agent-stop` snapshot after every turn and prints `{"decision":"allow"}` on
+  stdout. A stdio MCP server exposes the create, list, get, diff, restore plan,
+  and retention report tools, resolves its default `cwd` from MCP `roots/list`
+  because Antigravity launches plugin MCP servers in `PLUGIN_ROOT`, and records
+  host `agy`. The package ships as one self-contained `dist/main.js` bundle for
+  `agy plugin install packages/agy`. See FR-11.
+- Every first-class host (`@agent-snap/agy`, `@agent-snap/claude-code`,
+  `@agent-snap/pi`, and `@agent-snap/opencode`) ships three Agent Skills under
+  `skills/`: `agent-snap`, `agent-snap-review`, and `agent-snap-restore-plan`.
+  Each skill names its host's exact tools and lifecycle and enforces Blink's
+  read-only invariants, FR-14 diff citations, and human-only rules for restore
+  writes and namespace drops. Pi declares `pi.skills: ["skills"]` in
+  `package.json`, and OpenCode registers them via `config.skills.paths` on 1.x
+  and `host.skill.transform` on 2.x.
 - `agent-snap serve --restore` is a one-shot JSONL entry that dispatches
   `snapshot.restore` and `ping` (FR-16), the first protocol entry that writes
   working-tree files. The binary accepts it only as that exact argument list.

@@ -277,8 +277,26 @@ Claude Code runs each hook as a separate short-lived process, so the plugin keep
 - The server reads standard input as lines of at most 4 MiB, the FR-9 bound. Once a line passes that bound, the server answers `-32600` `request line exceeds 4194304 bytes` with a null `id`, drops the line without holding it, and serves the next line.
 - The server answers the `initialize` handshake of MCP 2024-11-05 through 2025-11-25. It answers `server/discover` with `-32601`, so a client that speaks both eras falls back to `initialize`.
 - Send host `claude-code` on every create, with source `session-start` (`SessionStart`), `agent-stop` (`Stop`), or `tool` (`agent_snap_create`).
+- Ship the three Agent Skills (`agent-snap`, `agent-snap-review`, `agent-snap-restore-plan`) under `skills/` inside the plugin root, referencing Claude Code's `mcp__plugin_agent-snap_agent-snap__<tool>` names and lifecycle.
+
+#### Antigravity CLI (`agy`)
+
+Antigravity runs each hook as a short-lived process whose working directory is the plugin directory (`PLUGIN_ROOT`), and launches plugin MCP servers in the same directory. `agy plugin install` copies the plugin into the user's plugin directory without running npm install, so the plugin ships as one self-contained bundle with no runtime npm dependencies.
+
+- Each hook reads Antigravity's camelCase hook JSON from stdin, resolves the repository path from `cwd` (falling back to the first non-blank entry of `workspacePaths`), creates at most one snapshot through `SnapClient`, closes the client, writes a JSON object to stdout, and exits 0. Failures go to stderr and never block the host.
+- At `SessionStart`, create a `session-start` baseline and write `{}` on stdout so no extra step is injected. Antigravity finishes the hook before calling the model, so the baseline is a session-start barrier.
+- At `Stop`, create an `agent-stop` snapshot synchronously and write `{"decision":"allow"}` on stdout so the turn always finishes cleanly. No coalescing window or busy cancellation applies.
+- Malformed or unrecognized hook input never touches `SnapClient`, logs the rejection to stderr when malformed, writes `{"decision":"allow"}` for `Stop` and `{}` otherwise, and exits 0.
+- Each hook declares a 60-second timeout, so the client's 30-second request timeout and its teardown finish before Antigravity cancels the hook.
+- A stdio MCP server (`mcp_config.json`, server name `agent-snap`, plugin name `agent-snap`), started once per session, owns one `SnapClient` and exposes `agent_snap_create(reason?, cwd?)`, `agent_snap_list(cwd?, limit?)`, `agent_snap_get(id, cwd?)`, `agent_snap_diff(from, to, offset?, max_patch_bytes?, cwd?)`, `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)`, and `agent_snap_retention_report(offset?, cwd?)` with caller cancellation support.
+- Because Antigravity starts plugin MCP servers with `process.cwd()` equal to `PLUGIN_ROOT` rather than the user's workspace, the server queries `roots/list` after `notifications/initialized` (and refreshes on `notifications/roots/list_changed`) when the client advertises `capabilities.roots`, using the first `file://` root URI as default `cwd` and falling back to `process.cwd()` when no root is available.
+- The server enforces the same closed schemas, bounds, 4 MiB stdin line limit, `initialize` version negotiation (MCP 2024-11-05 through 2025-11-25), `server/discover` `-32601` fallback, `notifications/cancelled` aborts, and shutdown cleanup as Claude Code.
+- Send host `agy` on every create, with source `session-start` (`SessionStart`), `agent-stop` (`Stop`), or `tool` (`agent_snap_create`).
+- Ship the three Agent Skills (`agent-snap`, `agent-snap-review`, `agent-snap-restore-plan`) under `skills/` inside the plugin root.
 
 #### Every host
+
+- Every host ships three Agent Skills under `skills/` in its package (`agent-snap`, `agent-snap-review`, `agent-snap-restore-plan`) tailored to that host's tool names and lifecycle, and registers them through its host mechanism (plugin `skills/` discovery for Antigravity and Claude Code, `pi.skills` in `package.json` for Pi, and `config.skills.paths` on OpenCode 1.x plus `host.skill.transform` on OpenCode 2.x). Each skill enforces Blink's read-only invariants, FR-14 diff citations, and human-only rules for restore writes and namespace drops.
 
 - The diff tool returns the page as text that lists every file on the page with its status and line counts, then the included hunks, then the `offset` or `max_patch_bytes` to request next when the page does not finish the diff. It ends by naming the citation form from FR-14.
 - The diff tool result is Git evidence only. Hosts MUST NOT add generated summaries, rankings, or opinions to it.
@@ -341,6 +359,7 @@ Values this repository sends:
 | OpenCode plugin | `opencode` | `session-start`, `session-idle`, `tool` |
 | Pi extension | `pi` | `session-start`, `agent-settled`, `tool`, `command` |
 | Claude Code plugin | `claude-code` | `session-start`, `agent-stop`, `tool` |
+| Antigravity CLI plugin | `agy` | `session-start`, `agent-stop`, `tool` |
 
 ### FR-14: Snapshot diff
 
@@ -799,10 +818,10 @@ The command never exits `2` on purpose, because Go exits `2` on a panic. Any sta
 ## 7. Technical Architecture
 
 ```text
-OpenCode plugin ────┐
-Pi extension ───────┼─ TypeScript SnapClient ─ JSONL/stdin-stdout ─ Go core ─ Git plumbing
-Claude Code plugin ─┘                                                │
-                                                                     └─ hidden refs and Git objects
+OpenCode plugin ────────┐
+Pi extension ───────────┼─ TypeScript SnapClient ─ JSONL/stdin-stdout ─ Go core ─ Git plumbing
+Claude Code plugin ─────┤                                                 │
+Antigravity CLI plugin ─┘                                                 └─ hidden refs and Git objects
 ```
 
 ### 7.1 Components
@@ -813,9 +832,10 @@ Claude Code plugin ─┘                                                │
 | `internal/protocol` | Strict JSONL request parsing, parameter validation, dispatch, and JSON-RPC-style errors. The shared server and the one-shot restore entry each have their own closed dispatcher. |
 | `internal/snapshot` | Repository discovery, scratch-index snapshot construction, hidden-ref persistence, deduplication, listing, lookup, diff, restore plans, restores, retention reports, and the namespace drop. |
 | `packages/core` | Typed Node client, response validation, process lifecycle management, cancellation, and teardown. |
-| `packages/opencode` | OpenCode lifecycle integration and manual tools. |
-| `packages/pi` | Pi lifecycle integration, manual tools, and commands. |
-| `packages/claude-code` | Claude Code hook process, MCP tool server, and plugin manifest. |
+| `packages/opencode` | OpenCode lifecycle integration, manual tools, and skills. |
+| `packages/pi` | Pi lifecycle integration, manual tools, commands, and skills. |
+| `packages/claude-code` | Claude Code hook process, MCP tool server, plugin manifest, and skills. |
+| `packages/agy` | Antigravity CLI hook process, MCP tool server with roots resolution, plugin manifest, and skills. |
 
 ### 7.2 Storage model
 
@@ -1261,7 +1281,7 @@ AGENT_SNAP_BIN="$PWD/bin/agent-snap" bun run pack-check
 
 ### Milestone A: Safe Capture (current)
 
-Deliver the current Go core, protocol, Node client, OpenCode adapter, Pi extension, and Claude Code plugin with the safety requirements in this specification.
+Deliver the current Go core, protocol, Node client, OpenCode adapter, Pi extension, Claude Code plugin, and Antigravity CLI plugin with the safety requirements in this specification.
 
 ### Milestone B: Blink naming and distribution
 
@@ -1284,8 +1304,8 @@ Add configurable retention, garbage collection, observability, and policy contro
 These decisions need product and engineering agreement before their related milestones begin:
 
 - Settled: `refs/agent-snapshots/` remains the namespace, with no `refs/blink/` and no migration layer. See [NAMESPACE.md](NAMESPACE.md).
-- Settled: OpenCode, Pi Coding Agent, and Claude Code are the first-class hosts. FR-11 specifies each.
-- Whether the Claude Code restore plan tool ends with the `agent-snap restore` command line once FR-16 ships, as the OpenCode tool will. Until then it keeps the FR-15 ending, and Claude Code gets no restore.
+- Settled: OpenCode, Pi Coding Agent, Claude Code, and Antigravity CLI (`agy`) are the first-class hosts. FR-11 specifies each.
+- Whether the Claude Code and Antigravity CLI restore plan tools end with the `agent-snap restore` command line once FR-16 ships, as the OpenCode tool will. Until then they keep the FR-15 ending, and neither host gets a restore-apply tool.
 - Whether review intelligence is local-only, host-provided, or supported by an optional service.
 - Retention defaults, storage quotas, and whether checkpoints may be explicitly exported or shared.
 - Versioning for the Blink product release. [NAMESPACE.md](NAMESPACE.md) settled the package names and the executable aliases. The packages stay `@agent-snap/*`, and the executable stays `agent-snap` with no `blink` alias.

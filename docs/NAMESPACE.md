@@ -17,12 +17,13 @@ Its policy is that nothing migrates.
 | --- | --- | --- |
 | Executable | `agent-snap` | `SnapClient.defaultBin()` looks it up on `PATH`. `AGENT_SNAP_BIN` settings and scripts call it. |
 | Override variable | `AGENT_SNAP_BIN` | Host environments that point at a binary outside `PATH`. |
-| npm packages | `@agent-snap/core`, `@agent-snap/opencode`, `@agent-snap/pi`, `@agent-snap/claude-code` | OpenCode `plugin` and `plugins` entries, `pi install npm:@agent-snap/pi`, the Pi direct placement that nests `node_modules/@agent-snap/core`, and the Claude Code marketplace entry. |
+| npm packages | `@agent-snap/core`, `@agent-snap/opencode`, `@agent-snap/pi`, `@agent-snap/claude-code`, `@agent-snap/agy` | OpenCode `plugin` and `plugins` entries, `pi install npm:@agent-snap/pi`, the Pi direct placement that nests `node_modules/@agent-snap/core`, the Claude Code marketplace entry, and `agy plugin install`. |
 | JSONL methods | `ping`, `snapshot.create`, `snapshot.list`, `snapshot.get`, `snapshot.diff`, `snapshot.restore_plan` | Every `SnapClient` version. None of them carries a product name. |
 | Hidden refs | `refs/agent-snapshots/<worktree>/items/<id>` and `refs/agent-snapshots/<worktree>/latest` | Every snapshot already taken. These refs are the only thing that keeps a snapshot commit reachable. |
 | Snapshot commit message | `agent-snap: <reason>`, with `Agent-Snap-Source` and `Agent-Snap-Host` lines | Every 0.1.0 and later reader that parses origin (FR-13). |
 | Host tools and Pi commands | `agent_snap_*` tools and `agent-snap-*` commands | Agent prompts, permission rules, and session transcripts that name them. |
 | Claude Code plugin, MCP server, and marketplace | `agent-snap` for each | `/plugin install agent-snap@agent-snap`, and permission rules that name a tool as `mcp__plugin_agent-snap_agent-snap__agent_snap_*`. |
+| Antigravity CLI plugin and MCP server | `agent-snap` for each | `agy plugin install` directory name and MCP tool prefix `mcp_agent-snap_agent-snap_agent_snap_*`. |
 
 ## Refs stay under `refs/agent-snapshots/`
 
