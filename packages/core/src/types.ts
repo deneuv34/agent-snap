@@ -138,6 +138,38 @@ export interface SnapRestorePlanOptions {
   currentTree?: string
 }
 
+export type SnapRestoreOutcome = "applied" | "already_applied" | "stopped" | "unknown"
+
+export interface SnapRestoreResultTotals {
+  planned: number
+  at_target: number
+  at_current: number
+  at_neither: number
+  unplanned: number
+}
+
+export interface SnapRestoreResult {
+  outcome: SnapRestoreOutcome
+  snapshot: { id: string; commit: string; tree: string }
+  backup: { id: string; commit: string; tree: string }
+  paths?: string[]
+  current_tree: string
+  result_tree: string
+  after_tree?: string
+  /** Can hold file content that a filter printed. Never log it. */
+  error?: string
+  totals: SnapRestoreResultTotals
+  at_target: string[]
+  at_current: string[]
+  at_neither: string[]
+  unplanned: string[]
+}
+
+export interface SnapRestoreOptions {
+  signal?: AbortSignal
+  timeoutMs?: number
+}
+
 export type SnapRetentionLatest = "commit" | "not_commit" | "missing_object" | "symbolic" | "broken" | "missing"
 
 export interface SnapRetentionStamp {

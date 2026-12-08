@@ -101,8 +101,9 @@ contents.
 ### The restore entry
 
 `agent-snap serve --restore` is the only entry that dispatches
-`snapshot.restore`. No `SnapClient` method, CLI command, or host tool calls it
-in this release. It reads requests and writes responses as `serve` does, with the
+`snapshot.restore`. `SnapClient.restore` is the only client method that starts
+it, and nothing in this release makes the confirmation that method needs. No
+CLI command or host tool calls the entry. It reads requests and writes responses as `serve` does, with the
 same request key checks and the same 4 MiB line limit, and it dispatches only
 these methods:
 
@@ -388,10 +389,14 @@ Public surface:
 - `SnapOrigin`, `SnapSnapshot`, `SnapSnapshotDetail`, `SnapListResult`, `PingResult`
 - `SnapDiff`, `SnapDiffFile`, `SnapDiffHunk`, `SnapDiffSide`, `SnapDiffPage`, `SnapDiffStatus`, `SnapDiffPatch`
 - `SnapRestorePlan`, `SnapRestorePlanOptions`
+- `SnapClient.restore(confirmation, options?)`, which is not on `SnapLike`, with `RestoreConfirmation` (a type only: the package exports nothing that makes one), `SnapRestoreOptions`, `SnapRestoreResult`, `SnapRestoreResultTotals`, and `SnapRestoreOutcome`
 - `SnapRetentionReport`, `SnapRetentionNamespace`, `SnapRetentionStamp`, `SnapRetentionTotals`, `SnapRetentionLatest`
 - `SnapRpcError` (JSON-RPC `code` + `message`)
 - `SnapRestorePlanUnsupportedError` (extends `SnapRpcError`, code `-32601`)
 - `SnapRetentionReportUnsupportedError` (extends `SnapRpcError`, code `-32601`)
+- `SnapRestoreUnsupportedError` (the binary predates `serve --restore`, or the platform is Windows; nothing was sent)
+- `SnapRestoreIncompleteError` (a `stopped` or `unknown` restore; `result` holds the restore result object, and the message never holds `result.error`)
+- `SnapRestoreOutcomeUnknownError` (the restore request was sent and no valid response came back; `cwd` and `backup` name the restore)
 - `SnapProtocolError` (malformed child output)
 - `formatCreated`, `formatList`, `formatDetail`, `formatDiff`, `formatRestorePlan(plan, lastLine?)`, `formatRetentionReport`: the tool text every host returns, under the FR-11 quoting rule. `lastLine` replaces the restore plan's last line, which otherwise says that the plan changed nothing and that this release cannot apply a restore.
 - `diffPage(offset, maxPatchBytes)` and `restorePlanOptions(paths, offset, currentTree)`: build a `SnapDiffPage` and a `SnapRestorePlanOptions` from tool arguments that may be `undefined`, with only the options the caller set.
@@ -399,6 +404,16 @@ Public surface:
 `AGENT_SNAP_BIN` overrides the executable. Default timeout is **30 seconds**.
 `AbortSignal` and timeout start process-tree teardown immediately. Every
 success and error payload is runtime-validated before it reaches a host.
+
+`restore` is the exception to the teardown rule. An abort or a timeout tears
+its process down only before the `snapshot.restore` request is sent. After
+that it sends one `SIGTERM` to the core's group and waits without a time limit
+for the answer, because the only way to end the wait early is to tear a write.
+A per-call `timeoutMs` replaces the default. `close()` starts no teardown of a
+restore whose request was sent. It waits about 6 seconds for that restore to
+settle, and then rejects with an error that names the restore's `cwd` and how
+to stop the write by hand. `restore` needs a binary that accepts
+`serve --restore`, and it refuses on Windows. The exports are additive.
 
 `retentionReport` needs a binary that answers `snapshot.retention_report`.
 Against an older binary, only `retentionReport` and the

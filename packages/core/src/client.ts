@@ -1,10 +1,12 @@
 import { execFile, spawn, type ChildProcessByStdio } from "node:child_process"
 import { createInterface, type Interface } from "node:readline"
 import type { Readable, Writable } from "node:stream"
+import { spendRestoreConfirmation, type RestoreConfirmation } from "./confirmation.js"
+import { GUARDIAN_SCRIPT } from "./guardian.js"
+import { quoteName } from "./quote.js"
 import {
   GROUP_POLL_MS,
   GUARDIAN_WAIT_MS,
-  KILL_GRACE_MS,
   WINDOWS_TREE_WAIT_MS,
   groupEmptyDecision,
   windowsTreeCompletionDecision,
@@ -19,14 +21,18 @@ import type {
   SnapDiffPatch,
   SnapDiffSide,
   SnapDiffStatus,
+  SnapLike,
   SnapListResult,
   SnapOrigin,
   SnapRestoreAction,
   SnapRestoreEntry,
+  SnapRestoreOptions,
   SnapRestorePathBlocker,
   SnapRestorePlan,
   SnapRestorePlanOptions,
   SnapRestoreRepoBlocker,
+  SnapRestoreResult,
+  SnapRestoreResultTotals,
   SnapRestoreSide,
   SnapRestoreTotals,
   SnapRetentionLatest,
@@ -69,6 +75,53 @@ export class SnapProtocolError extends Error {
   }
 }
 
+export class SnapRestoreUnsupportedError extends Error {
+  constructor(message = "the installed agent-snap cannot apply restores; upgrade agent-snap") {
+    super(message)
+    this.name = "SnapRestoreUnsupportedError"
+  }
+}
+
+function restoreScope(paths: readonly string[] | undefined): string {
+  return paths === undefined ? "--all" : `paths ${paths.map(quoteName).join(", ")}`
+}
+
+/**
+ * A restore whose write ran and did not end as planned. `result` says where
+ * each path stands. The message leaves out `result.error`, which can hold
+ * file content.
+ */
+export class SnapRestoreIncompleteError extends Error {
+  readonly result: SnapRestoreResult
+  constructor(result: SnapRestoreResult) {
+    const scope = restoreScope(result.paths)
+    const what = result.outcome === "stopped" ? "stopped part way" : "ended with an unknown outcome"
+    super(
+      `restore ${what}, and files may have changed. Backup ${result.backup.id} holds the working tree from before it. ` +
+        `To finish the move, run restore-plan toward snapshot ${result.snapshot.id} (${scope}) and restore that plan. ` +
+        `To go back, restore backup ${result.backup.id} (${scope}); that restore records its own backup first.`,
+    )
+    this.name = "SnapRestoreIncompleteError"
+    this.result = result
+  }
+}
+
+/** A restore request was sent and no valid response says what it did. */
+export class SnapRestoreOutcomeUnknownError extends Error {
+  readonly cwd: string
+  readonly backup: string
+  constructor(restore: RestoreConfirmation, reason: string) {
+    super(
+      `restore outcome unknown: ${reason}. A write may still be running in ${JSON.stringify(restore.cwd)}. ` +
+        `Backup ${restore.backup} holds the working tree from before the restore. ` +
+        `Once a restore no longer refuses with -32005, run restore-plan toward snapshot ${restore.snapshot} (${restoreScope(restore.paths)}) to see what is left.`,
+    )
+    this.name = "SnapRestoreOutcomeUnknownError"
+    this.cwd = restore.cwd
+    this.backup = restore.backup
+  }
+}
+
 export interface SnapClientOptions {
   bin?: string
   serveArgs?: string[]
@@ -83,6 +136,46 @@ interface Pending {
   resolve: (value: unknown) => void
   reject: (error: Error) => void
   timer: NodeJS.Timeout
+}
+
+interface RestoreRun {
+  readonly cwd: string
+  sent: boolean
+  readonly settled: Promise<void>
+  stop(error: Error): void
+}
+
+interface RestoreSession {
+  readonly child: SnapChild
+  readonly control: Writable
+  readonly rl: Interface
+  readonly reportRl: Interface
+  readonly run: RestoreRun
+  readonly confirmation: RestoreConfirmation
+  readonly signal: AbortSignal | undefined
+  readonly timeoutMs: number
+  readonly remainingMs: number
+  readonly isClosed: () => boolean
+  readonly markSettled: () => void
+  readonly resolve: (value: SnapRestoreResult) => void
+  readonly reject: (error: Error) => void
+}
+
+type AssertNever<T extends never> = T
+type _RestoreExcludedFromSnapLike = AssertNever<Extract<keyof SnapLike, "restore">>
+
+const PING_ID = 1
+const RESTORE_ID = 2
+const MAX_TIMEOUT_MS = 2_147_483_647
+
+function restoreStillRunningMessage(cwd: string): string {
+  return (
+    `a restore in ${JSON.stringify(cwd)} is still running, and close() did not stop its write. ` +
+    "To stop it, work in that worktree from another terminal. " +
+    'cat "$(git rev-parse --git-path agent-snap-restore.lock)" prints the lock line. Act only on a "write <pgid>" or "check <pgid>" line. ' +
+    "pgrep -l -g <pgid> lists that group, and it must show git. " +
+    "kill -TERM -<pgid> then stops it and leaves the working tree part way. Never delete the lock file."
+  )
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -116,102 +209,6 @@ function observeGroup(pid: number): GroupState {
 function groupSignalError(pid: number, err: unknown): Error {
   return new Error(`failed to inspect agent-snap process group ${pid}: ${err instanceof Error ? err.message : String(err)}`)
 }
-
-/**
- * The guardian supervisor (POSIX only).
- *
- * The client never signals a bare process group: it spawns this small
- * detached supervisor as the session and process-group leader, and the
- * guardian spawns agent-snap under it, so the whole tree (git, filters, …)
- * lives in the guardian's group. The guardian owns the group identity for
- * its entire lifetime:
- *
- *  - it ignores SIGTERM, so it is still alive while any delayed cleanup
- *    signal may need to be issued — the PGID cannot be recycled while a
- *    member (the guardian) provably exists;
- *  - it issues every group signal itself (SIGTERM now, SIGKILL after the
- *    grace period), and a signal executed by a member of the group can
- *    never hit a recycled PGID;
- *  - after it exits, the client only *observes* the group (kill(-pgid, 0)
- *    until ESRCH) — never signals — and fails closed if members remain.
- *
- * fd 3: control commands from the client ("shutdown").
- * fd 4: reports to the client ("child-exit …", "spawn-error …").
- * stdout/stdin: transparent passthrough to/from agent-snap.
- */
-const GUARDIAN_SCRIPT = `
-process.on("SIGTERM", function () {})
-process.on("SIGINT", function () {})
-var cp = require("node:child_process")
-var fs = require("node:fs")
-var readline = require("node:readline")
-var shuttingDown = false
-function shutdown() {
-  if (shuttingDown) return
-  shuttingDown = true
-  try { process.kill(-process.pid, "SIGTERM") } catch (e) {}
-  var poll = setInterval(function () {
-    var members = -1
-    try {
-      members = cp
-        .execFileSync("pgrep", ["-g", String(process.pid)], { encoding: "utf8" })
-        .trim()
-        .split("\\n")
-        .filter(function (line) {
-          return line.length > 0 && Number(line) !== process.pid
-        }).length
-    } catch (e) {
-      // pgrep exits 1 when no process matches: it never lists itself, and
-      // macOS does not list its caller either, so "no match" means no OTHER
-      // members remain. Anything else (usage error, missing pgrep) stays
-      // conservative (-1) and the grace-period SIGKILL settles teardown.
-      members = e && e.status === 1 ? 0 : -1
-    }
-    if (members === 0) {
-      clearInterval(poll)
-      process.exit(0)
-    }
-  }, 100)
-  setTimeout(function () {
-    clearInterval(poll)
-    try { process.kill(-process.pid, "SIGKILL") } catch (e) {}
-    process.exit(0)
-  }, ${KILL_GRACE_MS})
-}
-var child = null
-delete process.env.AGENT_SNAP_GUARDIAN
-delete process.env.BUN_BE_BUN
-try {
-  child = cp.spawn(process.argv[1], process.argv.slice(2), { stdio: ["pipe", "pipe", "inherit"], env: process.env })
-} catch (e) {
-  try { fs.writeSync(4, "spawn-error " + (e && e.message ? e.message : "unknown") + "\\n") } catch (e2) {}
-  process.exit(1)
-}
-child.on("error", function (e) {
-  try { fs.writeSync(4, "spawn-error " + (e && e.message ? e.message : "unknown") + "\\n") } catch (e2) {}
-  process.exit(1)
-})
-child.on("exit", function (code, signal) {
-  try { fs.writeSync(4, "child-exit " + (code === null ? "null" : String(code)) + " " + (signal || "none") + "\\n") } catch (e) {}
-})
-process.stdin.on("error", function () {})
-process.stdin.pipe(child.stdin)
-child.stdin.on("error", function () {})
-child.stdout.pipe(process.stdout)
-process.stdin.on("end", function () { shutdown() })
-// On Node the control channel must be read via net.Socket, never
-// fs.createReadStream: a raw-fd read is serviced by libuv's threadpool and
-// blocks forever once the client stops writing, which deadlocks
-// process.exit() in uv__threadpool_cleanup (the supervisor would never die).
-// Bun's net.Socket never reads an inherited fd, so Bun reads the raw fd,
-// which does not block its exit.
-var control = process.versions.bun === undefined
-  ? new (require("node:net").Socket)({ fd: 3 })
-  : fs.createReadStream(null, { fd: 3 })
-readline.createInterface({ input: control, terminal: false }).on("line", function (line) {
-  if (line === "shutdown") shutdown()
-})
-`
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((entry) => typeof entry === "string")
@@ -652,6 +649,126 @@ function validateRestorePlan(result: unknown): SnapRestorePlan {
   }
 }
 
+const RESTORE_OUTCOMES: readonly string[] = ["applied", "already_applied", "stopped", "unknown"]
+const RESTORE_LISTS = ["at_target", "at_current", "at_neither", "unplanned"] as const
+const MAX_RESTORE_LIST = 100
+
+type RestoreRef = SnapRestoreResult["snapshot"]
+type RestoreLists = Pick<SnapRestoreResult, (typeof RESTORE_LISTS)[number]>
+
+function restoreResultError(message: string): SnapProtocolError {
+  return new SnapProtocolError(`snapshot.restore result ${message}`)
+}
+
+function validateRestoreRef(ref: unknown, name: "snapshot" | "backup", oidLength: number): RestoreRef {
+  if (!isRecord(ref) || !isObjectId(ref.commit, oidLength) || !isObjectId(ref.tree, oidLength)) {
+    throw restoreResultError(`has a malformed ${name}`)
+  }
+  if (!isSnapshotId(ref.id)) throw restoreResultError(`has a malformed ${name}.id`)
+  return { id: ref.id, commit: ref.commit, tree: ref.tree }
+}
+
+function validateRestoreResultTotals(totals: unknown): SnapRestoreResultTotals {
+  if (!isRecord(totals) || !["planned", ...RESTORE_LISTS].every((key) => isCount(totals[key]))) {
+    throw restoreResultError("has malformed totals")
+  }
+  const counts = totals as unknown as SnapRestoreResultTotals
+  return {
+    planned: counts.planned,
+    at_target: counts.at_target,
+    at_current: counts.at_current,
+    at_neither: counts.at_neither,
+    unplanned: counts.unplanned,
+  }
+}
+
+// The server repairs invalid UTF-8 after it sorts, so a repaired path in
+// `unplanned` can sit anywhere and can equal another path.
+function validateRestoreLists(result: Record<string, unknown>, totals: SnapRestoreResultTotals): RestoreLists {
+  const seen = new Set<string>()
+  const lists = {} as RestoreLists
+  for (const name of RESTORE_LISTS) {
+    const list = result[name]
+    if (!isStringArray(list) || list.length !== Math.min(totals[name], MAX_RESTORE_LIST)) {
+      throw restoreResultError(`has a malformed ${name} list`)
+    }
+    let previous: string | undefined
+    for (const path of list) {
+      if (path.length === 0) throw restoreResultError(`has an empty path in ${name}`)
+      if (name === "unplanned" && path.includes("\uFFFD")) continue
+      if (previous !== undefined && compareBytes(previous, path) >= 0) {
+        throw restoreResultError(`${name} paths must be strictly increasing in byte order`)
+      }
+      if (seen.has(path)) throw restoreResultError("has a path in two lists")
+      seen.add(path)
+      previous = path
+    }
+    lists[name] = list
+  }
+  return lists
+}
+
+function validateRestoreResult(result: unknown): SnapRestoreResult {
+  if (!isRecord(result)) throw restoreResultError("must be an object")
+  const { outcome, snapshot, backup, paths, current_tree, result_tree, after_tree, error } = result
+  if (typeof outcome !== "string" || !RESTORE_OUTCOMES.includes(outcome)) throw restoreResultError("has a malformed outcome")
+  if (!isObjectId(current_tree)) throw restoreResultError("has a malformed current_tree")
+  const oidLength = current_tree.length
+  if (!isObjectId(result_tree, oidLength)) throw restoreResultError("has a malformed result_tree")
+  if (after_tree !== undefined && !isObjectId(after_tree, oidLength)) throw restoreResultError("has a malformed after_tree")
+  const checkedSnapshot = validateRestoreRef(snapshot, "snapshot", oidLength)
+  const checkedBackup = validateRestoreRef(backup, "backup", oidLength)
+  if (paths !== undefined && (!isStringArray(paths) || paths.length < 1 || paths.length > MAX_RESTORE_PATHS)) {
+    throw restoreResultError("has malformed paths")
+  }
+  if (error !== undefined && typeof error !== "string") throw restoreResultError("has a malformed error")
+  const totals = validateRestoreResultTotals(result.totals)
+  const lists = validateRestoreLists(result, totals)
+
+  if (checkedBackup.tree !== current_tree) throw restoreResultError("backup.tree must equal current_tree")
+  if (paths === undefined && result_tree !== checkedSnapshot.tree) {
+    throw restoreResultError("result_tree must equal snapshot.tree for the whole tree")
+  }
+  const finished = outcome === "applied" || outcome === "already_applied"
+  if (after_tree === undefined && outcome !== "unknown") throw restoreResultError("after_tree may be absent only for unknown")
+  if (finished && after_tree !== result_tree) throw restoreResultError(`after_tree must equal result_tree for ${outcome}`)
+  if (outcome === "stopped" && after_tree === result_tree) throw restoreResultError("after_tree must differ from result_tree for stopped")
+  if (finished && error !== undefined) throw restoreResultError(`error must be absent for ${outcome}`)
+  if (outcome === "stopped" && error === undefined) throw restoreResultError("error must be present for stopped")
+  if (outcome === "unknown" && after_tree === result_tree && error === undefined) {
+    throw restoreResultError("unknown with after_tree equal to result_tree must carry an error")
+  }
+  if (
+    outcome === "applied" &&
+    (totals.at_target !== totals.planned || totals.at_current !== 0 || totals.at_neither !== 0 || totals.unplanned !== 0)
+  ) {
+    throw restoreResultError("applied must hold every planned path at its target and no other path")
+  }
+  if (
+    outcome === "already_applied" &&
+    (totals.planned !== 0 || totals.at_target !== 0 || totals.at_current !== 0 || totals.at_neither !== 0 || totals.unplanned !== 0)
+  ) {
+    throw restoreResultError("already_applied must hold only zero totals")
+  }
+  const hasZeroPostTotals = totals.at_target === 0 && totals.at_current === 0 && totals.at_neither === 0 && totals.unplanned === 0
+  if (after_tree === undefined ? !hasZeroPostTotals : totals.at_target + totals.at_current + totals.at_neither !== totals.planned) {
+    throw restoreResultError("totals disagree with after_tree")
+  }
+  const validated: SnapRestoreResult = {
+    outcome: outcome as SnapRestoreResult["outcome"],
+    snapshot: checkedSnapshot,
+    backup: checkedBackup,
+    ...(paths === undefined ? {} : { paths }),
+    current_tree,
+    result_tree,
+    ...(after_tree === undefined ? {} : { after_tree }),
+    ...(error === undefined ? {} : { error }),
+    totals,
+    ...lists,
+  }
+  return validated
+}
+
 const MAX_RETENTION_NAMESPACES = 100
 const RETENTION_LATEST_STATES: readonly string[] = ["commit", "not_commit", "missing_object", "symbolic", "broken", "missing"]
 const NAMESPACE_NAME = /^[0-9a-f]{16}$/
@@ -802,6 +919,7 @@ export class SnapClient {
   #tearingDown = new WeakSet<SnapChild>()
   #closing = false
   #originDropLogged = false
+  #restores = new Set<RestoreRun>()
 
   constructor(options: SnapClientOptions = {}) {
     this.#bin = options.bin ?? SnapClient.defaultBin()
@@ -901,6 +1019,345 @@ export class SnapClient {
   }
 
   /**
+   * Applies one confirmed restore through its own `serve --restore` process.
+   * It is not on SnapLike, so lifecycle code and agent tools cannot call it.
+   * Resolves for `applied` and `already_applied`. Rejects with
+   * SnapRestoreIncompleteError for `stopped` and `unknown`, and with
+   * SnapRestoreOutcomeUnknownError when no valid response says what the write
+   * did. Every other rejection means that nothing was written.
+   */
+  async restore(confirmation: RestoreConfirmation, options: SnapRestoreOptions = {}): Promise<SnapRestoreResult> {
+    if (!spendRestoreConfirmation(confirmation)) {
+      throw new TypeError("agent-snap restore needs an unused confirmation from confirmRestore")
+    }
+    if (process.platform === "win32") {
+      throw new SnapRestoreUnsupportedError("restore is not supported on Windows yet")
+    }
+    if (this.#closing) {
+      throw new Error("agent-snap client is closing")
+    }
+    if (options.signal?.aborted) {
+      throw abortError()
+    }
+    const timeoutMs = options.timeoutMs ?? this.#timeoutMs
+    if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMEOUT_MS) {
+      throw new RangeError(`agent-snap restore timeoutMs must be a positive finite number up to ${MAX_TIMEOUT_MS}`)
+    }
+    if (process.env.AGENT_SNAP_GUARDIAN !== undefined) {
+      throw new Error("agent-snap supervisor cannot start: this host's executable ran its own entrypoint instead of the supervisor script")
+    }
+    return this.#awaitRestorePing(confirmation, options.signal, timeoutMs)
+  }
+
+  #awaitRestorePing(confirmation: RestoreConfirmation, signal: AbortSignal | undefined, timeoutMs: number): Promise<SnapRestoreResult> {
+    const env = this.#env === undefined ? process.env : { ...process.env, ...this.#env }
+    const guardianEnv: NodeJS.ProcessEnv = { ...env, AGENT_SNAP_GUARDIAN: "restore" }
+    if (process.versions.bun !== undefined) guardianEnv.BUN_BE_BUN = "1"
+    const child = spawn(process.execPath, ["--eval", GUARDIAN_SCRIPT, this.#bin, "serve", "--restore"], {
+      stdio: ["pipe", "pipe", "inherit", "pipe", "pipe"],
+      env: guardianEnv,
+      detached: true,
+    }) as SnapChild
+    const control = child.stdio[3] as Writable
+    control.on("error", (err) => this.#log(`agent-snap control pipe error: ${err.message}`))
+    child.stdin.on("error", (err) => this.#log(`agent-snap restore stdin error: ${err.message}`))
+    child.on("error", (err) => this.#log(`agent-snap supervisor error: ${err.message}`))
+    const rl = createInterface({ input: child.stdout })
+    const reportRl = createInterface({ input: child.stdio[4] as Readable })
+    const started = Date.now()
+    let closed = false
+    child.once("close", () => {
+      closed = true
+    })
+
+    return new Promise<SnapRestoreResult>((resolve, reject) => {
+      let done = false
+      let startFailure: string | undefined
+      let coreExited = false
+      let markSettled = () => {}
+      const run: RestoreRun = {
+        cwd: confirmation.cwd,
+        sent: false,
+        settled: new Promise<void>((settled) => {
+          markSettled = settled
+        }),
+        stop: (error) => stopUnsent(error),
+      }
+      this.#restores.add(run)
+
+      const timeoutError = () => new Error(`agent-snap restore timed out after ${timeoutMs}ms`)
+      const detachPreSend = () => {
+        clearTimeout(preTimer)
+        signal?.removeEventListener("abort", onPreAbort)
+        rl.off("line", onPreLine)
+        child.off("error", onSpawnError)
+        child.off("close", onPreClose)
+      }
+
+      const stopUnsent = (error: Error) => {
+        if (done) return
+        done = true
+        detachPreSend()
+        child.stdin.end()
+        this.#startTeardown(child, error.message)
+        rl.close()
+        reportRl.close()
+        this.#restores.delete(run)
+        markSettled()
+        reject(error)
+      }
+
+      const preTimer = setTimeout(() => stopUnsent(timeoutError()), timeoutMs)
+      const onPreAbort = () => stopUnsent(abortError())
+      signal?.addEventListener("abort", onPreAbort, { once: true })
+
+      const handoff = (remainingMs: number) => {
+        done = true
+        detachPreSend()
+        this.#sendAndAwaitRestore({
+          child,
+          control,
+          rl,
+          reportRl,
+          run,
+          confirmation,
+          signal,
+          timeoutMs,
+          remainingMs,
+          isClosed: () => closed,
+          markSettled,
+          resolve,
+          reject,
+        })
+      }
+
+      const onPingResponse = (message: unknown) => {
+        if (!isRecord(message) || message.id !== PING_ID) {
+          stopUnsent(new SnapProtocolError("agent-snap serve --restore sent an unexpected line before its ping response"))
+          return
+        }
+        if ("error" in message && "result" in message) {
+          stopUnsent(new SnapProtocolError("agent-snap serve --restore sent a ping response with both result and error"))
+          return
+        }
+        if ("error" in message) {
+          stopUnsent(validateError(message.error))
+          return
+        }
+        try {
+          validateResult("ping", message.result)
+        } catch (err) {
+          stopUnsent(err instanceof Error ? err : new SnapProtocolError(String(err)))
+          return
+        }
+        if (signal?.aborted) {
+          stopUnsent(abortError())
+          return
+        }
+        const elapsed = Date.now() - started
+        if (elapsed >= timeoutMs) {
+          stopUnsent(timeoutError())
+          return
+        }
+        handoff(timeoutMs - elapsed)
+      }
+
+      const onPreLine = (line: string) => {
+        const text = line.trim()
+        if (text.length === 0 || done) return
+        let message: unknown
+        try {
+          message = JSON.parse(text)
+        } catch {
+          message = undefined
+        }
+        onPingResponse(message)
+      }
+
+      const onSpawnError = (err: Error) => {
+        stopUnsent(new Error(`agent-snap supervisor failed to start: ${err.message}`))
+      }
+
+      const onPreClose = () => {
+        if (coreExited) {
+          stopUnsent(new SnapRestoreUnsupportedError())
+        } else if (startFailure === undefined) {
+          stopUnsent(new Error("agent-snap supervisor exited before the restore process answered"))
+        } else if (startFailure.includes("ENOENT")) {
+          stopUnsent(new Error(`agent-snap binary not found at "${this.#bin}" — install it (go install ./cmd/agent-snap) or set AGENT_SNAP_BIN`))
+        } else {
+          stopUnsent(new Error(`agent-snap failed to start: ${startFailure}`))
+        }
+      }
+
+      rl.on("line", onPreLine)
+      reportRl.on("line", (line) => {
+        if (line.startsWith("spawn-error ")) {
+          startFailure = line.slice("spawn-error ".length)
+        } else if (line.startsWith("child-exit ")) {
+          coreExited = true
+          this.#log(`agent-snap restore process exited (${line.slice("child-exit ".length).trim()})`)
+        }
+      })
+      child.once("error", onSpawnError)
+      child.once("close", onPreClose)
+
+      try {
+        child.stdin.write(JSON.stringify({ id: PING_ID, method: "ping" }) + "\n")
+      } catch (err) {
+        stopUnsent(new Error(`agent-snap restore ping write failed: ${err instanceof Error ? err.message : String(err)}`))
+      }
+    })
+  }
+
+  #sendAndAwaitRestore(session: RestoreSession): void {
+    const { child, control, rl, reportRl, run, confirmation, signal, timeoutMs, remainingMs, isClosed, markSettled, resolve, reject } = session
+    run.sent = true
+    run.stop = () => {}
+
+    let done = false
+    let interrupted: "abort" | "timeout" | undefined
+
+    const outcomeUnknown = (reason: string) => new SnapRestoreOutcomeUnknownError(confirmation, reason)
+    const cancel = (kind: "abort" | "timeout") => {
+      if (done || interrupted !== undefined) return
+      interrupted = kind
+      try {
+        control.write("cancel\n")
+      } catch (err) {
+        this.#log(`agent-snap control pipe write failed: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+
+    const timer = setTimeout(() => cancel("timeout"), remainingMs)
+    const onAbort = () => cancel("abort")
+    signal?.addEventListener("abort", onAbort, { once: true })
+
+    const settle = (action: () => void) => {
+      rl.close()
+      reportRl.close()
+      this.#restores.delete(run)
+      markSettled()
+      action()
+    }
+
+    const whenGone = (then: () => void) => {
+      const pid = child.pid
+      const observe = () => {
+        if (pid === undefined) {
+          then()
+          return
+        }
+        this.#awaitGroupEmpty(pid, then, (err) => {
+          this.#log(`agent-snap restore: ${err.message}`)
+          then()
+        })
+      }
+      if (isClosed()) {
+        observe()
+        return
+      }
+      const onChildClose = () => {
+        clearTimeout(bound)
+        observe()
+      }
+      const bound = setTimeout(() => {
+        child.off("close", onChildClose)
+        this.#log(`agent-snap restore supervisor (pid ${pid}) did not exit within ${GUARDIAN_WAIT_MS}ms of the response`)
+        then()
+      }, GUARDIAN_WAIT_MS)
+      child.once("close", onChildClose)
+    }
+
+    const finish = (action: () => void) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      signal?.removeEventListener("abort", onAbort)
+      rl.off("line", onLine)
+      child.off("close", onClose)
+      child.stdin.end()
+      whenGone(() => settle(action))
+    }
+
+    const onResponse = (message: unknown) => {
+      if (!isRecord(message) || message.id !== RESTORE_ID) {
+        finish(() => reject(outcomeUnknown("agent-snap sent a line that is not a response to the restore")))
+        return
+      }
+      if ("error" in message && "result" in message) {
+        finish(() => reject(outcomeUnknown("agent-snap sent a response with both result and error")))
+        return
+      }
+      if ("error" in message) {
+        const error = validateError(message.error)
+        if (!(error instanceof SnapRpcError)) {
+          finish(() => reject(outcomeUnknown("agent-snap sent a malformed error object")))
+        } else if (interrupted === "abort") {
+          finish(() => reject(new DOMException("The restore was aborted before the write, and nothing was written", "AbortError")))
+        } else if (interrupted === "timeout") {
+          finish(() => reject(new Error(`agent-snap restore timed out after ${timeoutMs}ms before the write, and nothing was written`)))
+        } else {
+          finish(() => reject(error))
+        }
+        return
+      }
+      let result: SnapRestoreResult
+      try {
+        result = validateRestoreResult(message.result)
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err)
+        finish(() => reject(outcomeUnknown(`agent-snap sent a result that fails validation (${detail})`)))
+        return
+      }
+      if (result.outcome === "applied" || result.outcome === "already_applied") {
+        finish(() => resolve(result))
+      } else {
+        finish(() => reject(new SnapRestoreIncompleteError(result)))
+      }
+    }
+
+    const onLine = (line: string) => {
+      const text = line.trim()
+      if (text.length === 0 || done) return
+      let message: unknown
+      try {
+        message = JSON.parse(text)
+      } catch {
+        message = undefined
+      }
+      onResponse(message)
+    }
+
+    const onClose = () => {
+      finish(() => reject(outcomeUnknown("agent-snap exited without a response")))
+    }
+
+    rl.on("line", onLine)
+    child.once("close", onClose)
+
+    const params: Record<string, unknown> = {
+      cwd: confirmation.cwd,
+      snapshot: confirmation.snapshot,
+      current_tree: confirmation.currentTree,
+      result_tree: confirmation.resultTree,
+      backup: confirmation.backup,
+    }
+    if (confirmation.paths !== undefined) params.paths = [...confirmation.paths]
+    if (isClosed()) {
+      onClose()
+      return
+    }
+    try {
+      child.stdin.write(JSON.stringify({ id: RESTORE_ID, method: "snapshot.restore", params }) + "\n", (err) => {
+        if (err !== null && err !== undefined) this.#log(`agent-snap restore request write reported: ${err.message}`)
+      })
+    } catch (err) {
+      this.#log(`agent-snap restore request write threw: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  /**
    * Sends one JSON-RPC request. Requests made while close() is in progress
    * reject with "agent-snap client is closing" — close() must exclusively
    * cover the children that existed when it started, so no untracked
@@ -979,11 +1436,18 @@ export class SnapClient {
    * are still reaping their process trees. Rejects if any teardown failed
    * to verify the tree is gone; a failure stays latched across close()
    * calls until a retry actually verifies emptiness. Never resolves while
-   * descendants may be alive.
+   * descendants may be alive. A restore whose request was sent is never torn
+   * down: close() waits for it, and rejects when it is still running.
    */
   async close(): Promise<void> {
     this.#closing = true
     try {
+      const sent: RestoreRun[] = []
+      for (const run of [...this.#restores]) {
+        if (run.sent) sent.push(run)
+        else run.stop(new Error("agent-snap client closed"))
+      }
+      const stillRunning = this.#restoreStillRunning(sent)
       const child = this.#child
       this.#child = null
       this.#rl?.close()
@@ -1002,12 +1466,27 @@ export class SnapClient {
           this.#failedChildren.set(child, err instanceof Error ? err : new Error(String(err)))
         }
       }
+      const cwd = await stillRunning
+      if (cwd !== undefined) {
+        throw new Error(restoreStillRunningMessage(cwd))
+      }
       if (this.#failedChildren.size > 0) {
         throw [...this.#failedChildren.values()][0]
       }
     } finally {
       this.#closing = false
     }
+  }
+
+  async #restoreStillRunning(runs: RestoreRun[]): Promise<string | undefined> {
+    if (runs.length === 0) return undefined
+    let timer: NodeJS.Timeout | undefined
+    const expired = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(true), GUARDIAN_WAIT_MS)
+    })
+    const late = await Promise.race([Promise.all(runs.map((run) => run.settled)).then(() => false), expired])
+    clearTimeout(timer)
+    return late ? runs.find((run) => this.#restores.has(run))?.cwd : undefined
   }
 
   async #drainTeardowns(): Promise<void> {

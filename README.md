@@ -182,6 +182,18 @@ returns the validated restore plan (section 8.5). It rejects with
 when the installed `agent-snap` cannot plan restores. `SnapLike` gains
 `restorePlan`.
 
+`client.restore(confirmation, { signal?, timeoutMs? })` applies one confirmed
+restore (FR-16) and returns the validated restore result (section 8.6). It
+starts its own `agent-snap serve --restore` process and never uses the shared
+transport. It resolves for `applied` and `already_applied`. It rejects with
+`SnapRestoreIncompleteError`, which carries the result, for `stopped` and
+`unknown`. It rejects with `SnapRestoreOutcomeUnknownError` when the request
+was sent and no valid response says what the write did. Every other rejection
+means that nothing was written. An abort or a timeout never stops a write that
+has started. The method is not on `SnapLike`, and it refuses on Windows. It
+takes only a confirmation that the package mints, and nothing in this release
+mints one, so no host can call it yet.
+
 `client.retentionReport(cwd, offset?, signal?)` returns one validated page of
 the retention report (section 8.7). It rejects with `SnapProtocolError` for a
 report that breaks section 8.7. It rejects with
@@ -226,7 +238,7 @@ and how a dropped namespace can come back from its record.
 
 Every host exposes the plan as `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)`.
 The tool is read-only and returns one page as text. It names the `offset` and
-`current_tree` to request next. No host tool, hook, or client applies a restore.
+`current_tree` to request next. No host tool or hook applies a restore.
 See FR-15 in [`docs/BLINK_SPEC.md`](docs/BLINK_SPEC.md).
 
 ### The restore entry
@@ -255,9 +267,10 @@ nothing.
 
 `-32003` means that the recomputed plan is not applicable, `-32004` that the
 request's values come from different plans or backups, and `-32005` that another
-restore holds the worktree's lock. Nothing in this release calls the entry. No
-`SnapClient` method, CLI command, or host tool reaches it, and no confirmation
-exists yet. See FR-16 in [`docs/BLINK_SPEC.md`](docs/BLINK_SPEC.md) and
+restore holds the worktree's lock. `SnapClient.restore` is the only client
+method that starts the entry, and nothing in this release mints the confirmation
+it needs. No CLI command or host tool reaches it. See FR-16 in
+[`docs/BLINK_SPEC.md`](docs/BLINK_SPEC.md) and
 [`docs/RESTORE.md`](docs/RESTORE.md).
 
 ## Adapters
@@ -438,11 +451,12 @@ AGENT_SNAP_BIN="$PWD/bin/agent-snap" bun run pack-check    # bun pm pack, npm in
 
 ## Roadmap
 
-- **Restore (`snapshot.restore`)** — the core and its one-shot entry,
-  `agent-snap serve --restore`, are built. No client, CLI command, or host
-  reaches the entry yet, and no confirmation exists. A restore writes files into
-  the working tree, so the remaining layers ship separately, each with its own
-  safety tests: the client, a confirmation that only a person can give, the CLI
+- **Restore (`snapshot.restore`)** — the core, its one-shot entry
+  `agent-snap serve --restore`, and the client method `SnapClient.restore` are
+  built. The method takes only a confirmation that the package mints, and
+  nothing mints one yet, so no CLI command or host can restore. A restore writes
+  files into the working tree, so the remaining layers ship separately, each
+  with its own safety tests: a confirmation that only a person can give, the CLI
   command, and the Pi command.
 - Selective retention by age or count. It waits for an operator decision,
   because deleting items while `latest` stays frees no disk.

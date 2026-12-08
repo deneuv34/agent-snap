@@ -1,10 +1,14 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { execFileSync, spawn } from "node:child_process"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { SnapClient, SnapRpcError } from "../src/index.js"
+import { fileURLToPath } from "node:url"
+import { SnapClient, SnapRestoreOutcomeUnknownError, SnapRpcError, type SnapRestoreResult } from "../src/index.js"
+import { mintRestoreConfirmation, type RestoreConfirmation } from "../src/confirmation.js"
+import { GUARDIAN_SCRIPT } from "../src/guardian.js"
+import { GUARDIAN_WAIT_MS, KILL_GRACE_MS } from "../src/teardown.js"
 
 const bin = process.env.AGENT_SNAP_BIN?.trim()
 
@@ -516,3 +520,269 @@ for (const operation of ["create", "restorePlan"] as const) {
     },
   )
 }
+
+const restoreSkip = bin === undefined ? "AGENT_SNAP_BIN not set" : process.platform === "win32" ? "restore is refused on Windows" : false
+const restoreHost = fileURLToPath(new URL("./fixtures/restore-host.mjs", import.meta.url))
+const pastTheKill = KILL_GRACE_MS + 500
+
+type FilterKind = "clean" | "smudge"
+
+interface RestoreScenario {
+  dir: string
+  ownBin: string
+  client: SnapClient
+  values: RestoreConfirmation
+  arm(kind: FilterKind): void
+  release(kind: FilterKind): void
+  entered(kind: FilterKind): Promise<void>
+  restored(): boolean
+  lockLine(): string
+  corePid(): number | undefined
+}
+
+async function until(condition: () => boolean, what: string, timeoutMs = 15_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting until ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+}
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function withRestoreScenario(body: (scenario: RestoreScenario) => Promise<void>): Promise<void> {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "agent-snap-restore-")))
+  const dir = join(root, "repo")
+  const hold = join(root, "hold")
+  const ownBin = join(root, "agent-snap")
+  const filter = join(root, "filter.sh")
+  mkdirSync(dir)
+  mkdirSync(hold)
+  symlinkSync(bin as string, ownBin)
+  writeFileSync(
+    filter,
+    `if [ -e "$1/arm-$2" ]; then\n  : > "$1/entered-$2"\n  while [ ! -e "$1/release-$2" ]; do sleep 0.05; done\nfi\nexec cat\n`,
+  )
+  const client = new SnapClient({ bin: ownBin })
+  const kinds: FilterKind[] = ["clean", "smudge"]
+  try {
+    git(dir, ["init", "-b", "main"])
+    for (const kind of kinds) git(dir, ["config", `filter.hold.${kind}`, `sh '${filter}' '${hold}' ${kind}`])
+    writeFileSync(join(dir, ".gitattributes"), "*.txt filter=hold\n")
+    writeFileSync(join(dir, "a.txt"), "one\n")
+    git(dir, ["add", "-A"])
+    git(dir, ["commit", "-m", "initial"])
+    const snapshot = await client.create(dir, "state one")
+    writeFileSync(join(dir, "a.txt"), "two\n")
+    writeFileSync(join(dir, "b.txt"), "extra\n")
+    const plan = await client.restorePlan(dir, snapshot.id)
+    assert.equal(plan.applicable, true)
+    assert.deepEqual(plan.entries.map((entry) => `${entry.action} ${entry.path}`), ["modify a.txt", "delete b.txt"])
+    const backup = await client.create(dir, "restore backup", undefined, { source: "restore-backup", host: "test" })
+    assert.equal((await client.get(dir, backup.id)).tree, plan.current_tree)
+    const lock = join(dir, git(dir, ["rev-parse", "--git-path", "agent-snap-restore.lock"]))
+    await body({
+      dir,
+      ownBin,
+      client,
+      values: { cwd: dir, snapshot: snapshot.id, currentTree: plan.current_tree, resultTree: plan.result_tree as string, backup: backup.id },
+      arm: (kind) => writeFileSync(join(hold, `arm-${kind}`), ""),
+      release: (kind) => writeFileSync(join(hold, `release-${kind}`), ""),
+      entered: (kind) => until(() => existsSync(join(hold, `entered-${kind}`)), `the ${kind} filter is held`),
+      // Git unlinks a.txt before it writes it again, so a held write can leave it missing.
+      restored: () => existsSync(join(dir, "a.txt")) && readFileSync(join(dir, "a.txt"), "utf8") === "one\n" && !existsSync(join(dir, "b.txt")),
+      lockLine: () => (existsSync(lock) ? readFileSync(lock, "utf8") : ""),
+      corePid: () => {
+        for (const pid of pgrep(["-f", `${ownBin} serve --restore`]).map(Number)) {
+          if (processState(pid) === "live" && commandOf(pid).startsWith(ownBin)) return pid
+        }
+        return undefined
+      },
+    })
+  } finally {
+    for (const kind of kinds) writeFileSync(join(hold, `release-${kind}`), "")
+    await client.close().catch(() => {})
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
+test("restore applies a confirmed plan through serve --restore, and a repeat is already_applied", { skip: restoreSkip }, async () => {
+  await withRestoreScenario(async (s) => {
+    const result = await s.client.restore(mintRestoreConfirmation(s.values))
+    assert.equal(result.outcome, "applied")
+    assert.deepEqual([result.snapshot.id, result.backup.id], [s.values.snapshot, s.values.backup])
+    assert.deepEqual([result.current_tree, result.result_tree, result.after_tree], [s.values.currentTree, s.values.resultTree, s.values.resultTree])
+    assert.deepEqual(result.totals, { planned: 2, at_target: 2, at_current: 0, at_neither: 0, unplanned: 0 })
+    assert.deepEqual(result.at_target, ["a.txt", "b.txt"])
+    assert.ok(s.restored())
+    assert.equal(s.lockLine(), "", "a free lock leaves an empty file")
+    assert.equal(s.corePid(), undefined, "the one-shot process must be gone")
+
+    const repeat = await s.client.restore(mintRestoreConfirmation(s.values))
+    assert.equal(repeat.outcome, "already_applied")
+    assert.equal(repeat.totals.planned, 0)
+
+    await assert.rejects(s.client.restore({ ...s.values }), TypeError)
+    assert.equal((await s.client.ping()).status, "ok", "the shared transport still answers")
+  })
+})
+
+test("a refusal from the core rejects with its wire code and leaves the working tree alone", { skip: restoreSkip }, async () => {
+  await withRestoreScenario(async (s) => {
+    writeFileSync(join(s.dir, "a.txt"), "three\n")
+    await assert.rejects(s.client.restore(mintRestoreConfirmation(s.values)), (error) => {
+      assert.ok(error instanceof SnapRpcError)
+      assert.deepEqual([error.code, error.message], [-32002, "working tree changed since the plan"])
+      return true
+    })
+    assert.equal(readFileSync(join(s.dir, "a.txt"), "utf8"), "three\n")
+    assert.ok(existsSync(join(s.dir, "b.txt")))
+  })
+})
+
+test("abort before the write reaches the core as a cancel, and nothing is written", { skip: restoreSkip }, async () => {
+  await withRestoreScenario(async (s) => {
+    s.arm("clean")
+    const controller = new AbortController()
+    const restore = s.client.restore(mintRestoreConfirmation(s.values), { signal: controller.signal })
+    await s.entered("clean")
+    controller.abort()
+    await assert.rejects(restore, (error) => {
+      assert.equal((error as Error).name, "AbortError")
+      assert.match((error as Error).message, /nothing was written/)
+      return true
+    })
+    assert.equal(readFileSync(join(s.dir, "a.txt"), "utf8"), "two\n")
+    assert.ok(existsSync(join(s.dir, "b.txt")))
+    assert.equal(s.lockLine(), "")
+  })
+})
+
+test("abort during the write waits for the write and returns its real outcome", { skip: restoreSkip }, async () => {
+  await withRestoreScenario(async (s) => {
+    s.arm("smudge")
+    const controller = new AbortController()
+    let settled = false
+    const restore = s.client.restore(mintRestoreConfirmation(s.values), { signal: controller.signal }).finally(() => {
+      settled = true
+    })
+    await s.entered("smudge")
+    controller.abort()
+    await pause(pastTheKill)
+    assert.equal(settled, false, "the client must not settle while the write runs")
+    assert.ok(s.corePid() !== undefined, "no SIGKILL may reach the core")
+    s.release("smudge")
+    assert.equal((await restore).outcome, "applied")
+    assert.ok(s.restored())
+  })
+})
+
+function startHost(s: RestoreScenario) {
+  return spawn(process.execPath, [restoreHost, JSON.stringify({ bin: s.ownBin, confirmation: s.values })], { stdio: "ignore" })
+}
+
+test("host exit before the write writes nothing", { skip: restoreSkip }, async () => {
+  await withRestoreScenario(async (s) => {
+    s.arm("clean")
+    const host = startHost(s)
+    await s.entered("clean")
+    assert.match(s.lockLine(), /^core [1-9][0-9]*\n$/)
+    host.kill("SIGKILL")
+    await until(() => s.corePid() === undefined, "the core exits after its host")
+    assert.equal(s.lockLine(), "", "the core ended the lock itself")
+    assert.equal(readFileSync(join(s.dir, "a.txt"), "utf8"), "two\n")
+    assert.ok(existsSync(join(s.dir, "b.txt")))
+  })
+})
+
+test("host exit during the write", { skip: restoreSkip }, async () => {
+  await withRestoreScenario(async (s) => {
+    s.arm("smudge")
+    const host = startHost(s)
+    await s.entered("smudge")
+    host.kill("SIGKILL")
+    await pause(pastTheKill)
+    assert.ok(s.corePid() !== undefined, "no SIGKILL may reach the core")
+    assert.match(s.lockLine(), /^write [1-9][0-9]*\n$/)
+    s.release("smudge")
+    await until(() => s.corePid() === undefined, "the core finishes after the write")
+    assert.ok(s.restored(), "the write must finish")
+    assert.equal(s.lockLine(), "", "the core ran to its end and ended the lock")
+  })
+})
+
+test("stdin end during the write", { skip: restoreSkip }, async () => {
+  await withRestoreScenario(async (s) => {
+    s.arm("smudge")
+    const env: NodeJS.ProcessEnv = { ...process.env, AGENT_SNAP_GUARDIAN: "restore" }
+    if (process.versions.bun !== undefined) env.BUN_BE_BUN = "1"
+    const guardian = spawn(process.execPath, ["--eval", GUARDIAN_SCRIPT, s.ownBin, "serve", "--restore"], {
+      stdio: ["pipe", "pipe", "inherit", "pipe", "pipe"],
+      env,
+      detached: true,
+    })
+    let output = ""
+    guardian.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      output += chunk
+    })
+    const exited = new Promise<number | null>((resolve) => guardian.on("close", (code) => resolve(code)))
+    const params = { cwd: s.values.cwd, snapshot: s.values.snapshot, current_tree: s.values.currentTree, result_tree: s.values.resultTree, backup: s.values.backup }
+    guardian.stdin.write(JSON.stringify({ id: 1, method: "snapshot.restore", params }) + "\n")
+    await s.entered("smudge")
+    guardian.stdin.end()
+    await pause(pastTheKill)
+    assert.ok(s.corePid() !== undefined, "no SIGKILL may reach the core")
+    assert.equal(output, "", "the core answers only after the write")
+    s.release("smudge")
+    assert.equal(await exited, 0)
+    const response = JSON.parse(output) as { id: number; result: SnapRestoreResult }
+    assert.equal(response.result.outcome, "applied")
+    assert.ok(s.restored(), "the write must finish")
+  })
+})
+
+test("core death during the write", { skip: restoreSkip }, async () => {
+  await withRestoreScenario(async (s) => {
+    s.arm("smudge")
+    const restore = s.client.restore(mintRestoreConfirmation(s.values))
+    await s.entered("smudge")
+    const core = s.corePid()
+    assert.ok(core !== undefined)
+    const writeGroup = Number(/^write ([1-9][0-9]*)\n$/.exec(s.lockLine())?.[1])
+    process.kill(core, "SIGKILL")
+    await assert.rejects(restore, (error) => {
+      assert.ok(error instanceof SnapRestoreOutcomeUnknownError)
+      assert.ok(error.message.includes(s.values.backup))
+      assert.match(error.message, /write may still be running/)
+      return true
+    })
+    assert.ok(pgrep(["-g", String(writeGroup)]).length > 0, "the write outlives the core")
+    assert.equal(s.restored(), false)
+    s.release("smudge")
+    await until(() => s.restored(), "the orphaned write finishes")
+    await until(() => pgrep(["-g", String(writeGroup)]).length === 0, "the write's group ends")
+  })
+})
+
+test("close during a hung write rejects after GUARDIAN_WAIT_MS", { skip: restoreSkip }, async () => {
+  await withRestoreScenario(async (s) => {
+    s.arm("smudge")
+    const restore = s.client.restore(mintRestoreConfirmation(s.values))
+    await s.entered("smudge")
+    const started = Date.now()
+    await assert.rejects(s.client.close(), (error) => {
+      const message = (error as Error).message
+      assert.match(message, /still running/)
+      assert.ok(message.includes(JSON.stringify(s.dir)), "the error names the restore's cwd")
+      assert.ok(message.includes("agent-snap-restore.lock") && message.includes("pgrep -l -g <pgid>") && message.includes("kill -TERM -<pgid>"))
+      assert.doesNotMatch(message, /(-g|-TERM -)[0-9]/, "the error names no process group")
+      return true
+    })
+    assert.ok(Date.now() - started >= GUARDIAN_WAIT_MS)
+    const writeGroup = Number(/^write ([1-9][0-9]*)\n$/.exec(s.lockLine())?.[1])
+    assert.ok(pgrep(["-g", String(writeGroup)]).length > 0, "close() must not stop the write's group")
+    s.release("smudge")
+    assert.equal((await restore).outcome, "applied")
+    await s.client.close()
+  })
+})
