@@ -13,18 +13,21 @@ import {
   SnapClient,
   type SnapLike,
 } from "@agent-snap/core"
+import { formatPiRestorePlanLastLine, registerRestoreCommand } from "./restore.js"
 
 const IDLE_COALESCE_MS = 1500
 const HOST = "pi"
 
 export interface AgentSnapExtensionDeps {
   client: SnapLike
+  restoreClient?: SnapClient
   coalesceDelayMs?: number
   log?: (message: string) => void
 }
 
 export function createAgentSnapExtension(deps: AgentSnapExtensionDeps): (pi: ExtensionAPI) => void {
   const client = deps.client
+  const restoreClient = deps.restoreClient
   const log = deps.log ?? (() => {})
   const scheduler = createCoalescedScheduler(deps.coalesceDelayMs ?? IDLE_COALESCE_MS)
   const baselines = new Set<Promise<void>>()
@@ -129,7 +132,7 @@ export function createAgentSnapExtension(deps: AgentSnapExtensionDeps): (pi: Ext
     name: "agent_snap_restore_plan",
     label: "Agent Snap: Plan restore",
     description:
-      "Show what restoring a snapshot would change in the working tree, and what would block it. Read-only: it changes nothing, and this release cannot apply a restore. Snapshot ids come from agent_snap_list. Large plans are paged: pass the offset and current_tree the output names.",
+      "Show what restoring a snapshot would change in the working tree, and what would block it. Read-only: it changes nothing; a person applies a restore in Pi with /agent-snap-restore. Snapshot ids come from agent_snap_list. Large plans are paged: pass the offset and current_tree the output names.",
     promptSnippet: "agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?) - show what restoring an agent-snap snapshot would change and what would block it",
     parameters: Type.Object({
       id: Type.String({ description: "Snapshot id from agent_snap_list or agent_snap_create" }),
@@ -144,7 +147,7 @@ export function createAgentSnapExtension(deps: AgentSnapExtensionDeps): (pi: Ext
       const cwd = params.cwd ?? ctx.cwd
       const plan = await client.restorePlan(cwd, params.id, restorePlanOptions(params.paths, params.offset, params.current_tree), signal)
       return {
-        content: [{ type: "text", text: formatRestorePlan(plan) }],
+        content: [{ type: "text", text: formatRestorePlan(plan, formatPiRestorePlanLastLine(plan)) }],
         details: { plan },
       }
     },
@@ -200,6 +203,13 @@ export function createAgentSnapExtension(deps: AgentSnapExtensionDeps): (pi: Ext
       } catch (err) {
         log(`agent-snap: shutdown cleanup failed: ${err instanceof Error ? err.message : String(err)}`)
       }
+      if (restoreClient !== undefined && restoreClient !== client) {
+        try {
+          await restoreClient.close()
+        } catch (err) {
+          log(`agent-snap: restore client shutdown cleanup failed: ${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
     })
 
     pi.registerTool(createTool)
@@ -246,17 +256,24 @@ export function createAgentSnapExtension(deps: AgentSnapExtensionDeps): (pi: Ext
         ctx.ui.notify(formatDiff(diff).split("\n").slice(0, 12).join("\n"), "info")
       },
     })
+
+    registerRestoreCommand(pi, { restoreClient, scheduler })
   }
 }
 
 /**
  * Default extension factory. Pi loads this as the module default export
- * (see pi.extensions in package.json). The client is resolved here, at load
- * time, so each load honours the current AGENT_SNAP_BIN environment.
+ * (see pi.extensions in package.json). The clients are resolved here, at load
+ * time, so each load honours the current AGENT_SNAP_BIN environment; restore
+ * uses its own SnapClient instance, separate from the SnapLike given to tools
+ * and hooks.
  */
 export default function agentSnapExtension(pi: ExtensionAPI): void {
+  const client = SnapClient.fromEnv()
+  const restoreClient = SnapClient.fromEnv()
   return createAgentSnapExtension({
-    client: SnapClient.fromEnv(),
+    client,
+    restoreClient,
     log: (message) => console.log(message),
   })(pi)
 }

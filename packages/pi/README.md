@@ -12,25 +12,34 @@ reads. The extension:
 - takes a baseline snapshot at `session_start` (awaited as a barrier — the
   session does not proceed until the baseline completes),
 - takes a coalesced (1.5 s burst window) snapshot at `agent_settled`,
-- flushes pending snapshots and shuts the Go subprocess down at
+- flushes pending snapshots and shuts down both Go subprocesses (the shared
+  `SnapLike` client and the separate restore `SnapClient`) at
   `session_shutdown`,
 - registers `agent_snap_create(reason?, cwd?)`, `agent_snap_list(cwd?, limit?)`,
   `agent_snap_get(id, cwd?)`,
   `agent_snap_diff(from, to, offset?, max_patch_bytes?, cwd?)`,
   `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)`, and
   `agent_snap_retention_report(offset?, cwd?)` tools
-  (the restore plan tool is read-only and names the `offset` and
-  `current_tree` of the next page; the retention report tool is read-only,
-  names the `offset` of the next page, and ends with a line for the person;
-  no tool deletes). Tool text prints a path, a reason, or an
-  origin value in double quotes with C escapes when it holds a control
-  character, a double quote, or a backslash, so a file name cannot forge a
-  line,
-- registers `agent-snap-create`, `agent-snap-list`, `agent-snap-get <id>`, and
-  `agent-snap-diff <from> <to>` commands,
-- records host `pi` and source `session-start`, `agent-settled`, `tool`, or
-  `command` on each snapshot. No session identifier is stored,
-- ships three Agent Skills under `skills/` (declared in `pi.skills`):
+  (the restore plan tool is read-only, names the `offset` and `current_tree`
+  of the next page, and ends with the `/agent-snap-restore` command line using
+  the shell-safe path rule; the retention report tool is read-only, names the
+  `offset` of the next page, and ends with a line for the person; no tool
+  restores or deletes). Tool text prints a path, a reason, or an origin value
+  in double quotes with C escapes when it holds a control character, a double
+  quote, or a backslash, so a file name cannot forge a line,
+- registers `agent-snap-create`, `agent-snap-list`, `agent-snap-get <id>`,
+  `agent-snap-diff <from> <to>`, and `agent-snap-restore <id> --all` /
+  `agent-snap-restore <id> <path>...` commands. `/agent-snap-restore` runs
+  only in Pi's interactive terminal UI (`tui`, with `hasUI: true`) while the
+  agent is idle, pauses automatic snapshots until it ends, confirms with a
+  fresh six-hex-digit code through `confirmRestore` and applies through a
+  separate `SnapClient` instance with a 10-minute timeout, and shows paths and
+  any Git `error` text only to the person under the quoting rule (never logged).
+  Paths containing spaces or tabs cannot be named in `/agent-snap-restore`; use
+  `agent-snap restore` in a terminal for them,
+- records host `pi` and source `session-start`, `agent-settled`, `tool`,
+  `command`, or `restore-backup` on each snapshot. No session identifier is
+  stored,
   - `agent-snap` for working-tree checkpoints and timeline inspection,
   - `agent-snap-review` for paged, FR-14 cited diff reviews,
   - `agent-snap-restore-plan` for read-only restore previews and namespace

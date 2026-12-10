@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Pi adds the confirmed `/agent-snap-restore <id> --all` and
+  `/agent-snap-restore <id> <path>...` command and updates
+  `agent_snap_restore_plan`'s last line (FR-16). The command lives in
+  `packages/pi/src/restore.ts`, runs only when `ctx.mode === "tui"` and
+  `ctx.hasUI === true` while `ctx.isIdle()` is true, pauses automatic
+  snapshots through `CoalescedScheduler.pause()` / `resume()`, confirms via
+  `confirmRestore` and applies via a separate `SnapClient` instance with a
+  10-minute timeout on both, never logs `result.error`, and quotes paths and
+  `result.error` via `quoteName` (now exported from `@agent-snap/core`).
+  `agent_snap_restore_plan` ends with the `/agent-snap-restore` command line
+  when every scope path is shell-safe and falls back to naming the scope
+  paths above otherwise. Host import-boundary tests in `@agent-snap/pi`,
+  `@agent-snap/claude-code`, and `@agent-snap/agy` fail if any host module
+  other than `packages/pi/src/restore.ts` imports `confirmRestore` or calls
+  `.restore(`. See `docs/COMPATIBILITY.md` and `docs/RESTORE.md`.
 - `agent-snap restore <id> [--cwd <dir>] (--all | --path <path>...)` applies
   one snapshot to working-tree files in its own process (FR-16, never starts
   `serve --restore`). Standard input, output, and error must each be the

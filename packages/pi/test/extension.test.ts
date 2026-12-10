@@ -67,6 +67,7 @@ test("the official Pi loader loads the built extension and registers tools, hand
   assert.ok(extension.commands.has("agent-snap-list"), "missing list command")
   assert.ok(extension.commands.has("agent-snap-get"), "missing get command")
   assert.ok(extension.commands.has("agent-snap-diff"), "missing diff command")
+  assert.ok(extension.commands.has("agent-snap-restore"), "missing restore command")
 })
 
 test(
@@ -535,7 +536,10 @@ const planTree = "9c1e7a3f00000000000000000000000000000000"
 const planSnapshot = { id: planID, commit: "1a2b3c4d5e6f0000000000000000000000000000", tree: "7f3e9b2a00000000000000000000000000000000" }
 const side = (oid: string, mode = "100644") => ({ mode, oid })
 const noTotals = { entries: 0, create: 0, modify: 0, type_change: 0, delete: 0, staged: 0, unstaged: 0, untracked: 0, blocked: 0 }
-const planNotice = "This plan changed nothing. This release cannot apply a restore."
+const wholePlanNotice = `This plan changed nothing. A person can apply it in Pi with \`/agent-snap-restore ${planID} --all\`.`
+const scopedPlanNotice = (paths: string[]) =>
+  `This plan changed nothing. A person can apply it in Pi with \`/agent-snap-restore ${planID} ${paths.join(" ")}\`.`
+const unsafeScopedPlanNotice = `This plan changed nothing. A person can apply it in Pi with \`/agent-snap-restore ${planID}\` and each scope path listed above (use \`agent-snap restore\` in a terminal for paths with spaces or tabs).`
 
 const applicablePlan: SnapRestorePlan = {
   snapshot: planSnapshot,
@@ -566,7 +570,7 @@ const applicableLines = [
   "2  delete  docs/old.md  flags: staged",
   "3  create  src/server.go",
   "",
-  planNotice,
+  wholePlanNotice,
 ]
 
 const blockedPlan: SnapRestorePlan = {
@@ -607,7 +611,7 @@ const blockedLines = [
   "3  create  src/cache.log  blocker: untracked_in_the_way",
   "4  delete  src/gone.go  flags: staged",
   "",
-  planNotice,
+  scopedPlanNotice(["src", "docs/missing"]),
 ]
 
 const middleTotals = { entries: 9, create: 3, modify: 3, type_change: 1, delete: 2, staged: 0, unstaged: 1, untracked: 0, blocked: 0 }
@@ -634,7 +638,7 @@ const middleHead = [
   `snapshot ${planID}`,
 ]
 
-const middleTail = (call: string) => [
+const middleTail = (call: string, notice: string) => [
   `current_tree ${planTree}`,
   "applicable: yes",
   "9 entries: 3 create, 3 modify, 1 type_change, 2 delete. 0 staged, 1 unstaged, 0 untracked, 0 blocked.",
@@ -645,14 +649,14 @@ const middleTail = (call: string) => [
   "",
   `Entries from 5 on are not shown. Call agent_snap_restore_plan with ${call}, offset 4, and current_tree ${planTree}.`,
   "",
-  planNotice,
+  notice,
 ]
 
-const middleLines = [...middleHead, "scope: paths", "  src", ...middleTail("the same id and paths")]
+const middleLines = [...middleHead, "scope: paths", "  src", ...middleTail("the same id and paths", scopedPlanNotice(["src"]))]
 
 const { paths: _scope, ...wholeMiddlePage } = middlePage
 
-const wholeMiddleLines = [...middleHead, "scope: whole tree", ...middleTail("the same id")]
+const wholeMiddleLines = [...middleHead, "scope: whole tree", ...middleTail("the same id", wholePlanNotice)]
 
 const emptyPlan: SnapRestorePlan = {
   snapshot: planSnapshot,
@@ -675,12 +679,12 @@ const emptyPlanLines = [
   "0 entries: 0 create, 0 modify, 0 type_change, 0 delete. 0 staged, 0 unstaged, 0 untracked, 0 blocked.",
   "No entries.",
   "",
-  planNotice,
+  wholePlanNotice,
 ]
 
 const pastEndPlan: SnapRestorePlan = { ...applicablePlan, offset: 5, entries: [] }
 
-const pastEndLines = [...applicableLines.slice(0, 6), "No entries at offset 5.", "", planNotice]
+const pastEndLines = [...applicableLines.slice(0, 6), "No entries at offset 5.", "", wholePlanNotice]
 
 interface RestorePlanCall {
   cwd: string
@@ -751,6 +755,27 @@ test("agent_snap_restore_plan names the offset and current_tree of the next page
 test("agent_snap_restore_plan reports an empty plan and an offset past the end", async () => {
   assert.equal(await runRestorePlan(emptyPlan), emptyPlanLines.join("\n"))
   assert.equal(await runRestorePlan(pastEndPlan), pastEndLines.join("\n"))
+})
+
+test("agent_snap_restore_plan applies the shell-safe path rule on its last line", async () => {
+  const whole = await runRestorePlan(emptyPlan)
+  assert.equal(whole.split("\n").at(-1), wholePlanNotice)
+
+  const safePaths = ["src/a_b+1@2.ts", "docs/v1-2.md", "pkg/README.md"]
+  const safe = await runRestorePlan({ ...emptyPlan, paths: safePaths })
+  assert.equal(safe.split("\n").at(-1), scopedPlanNotice(safePaths))
+
+  for (const unsafePaths of [
+    ["-leading-dash.txt"],
+    ["dir/my file.txt"],
+    ["tab\tfile.txt"],
+    ["src/ok.ts", "dir/my file.txt"],
+    ["src/ok.ts", "a;rm"],
+    ["café.txt"],
+  ]) {
+    const text = await runRestorePlan({ ...emptyPlan, paths: unsafePaths })
+    assert.equal(text.split("\n").at(-1), unsafeScopedPlanNotice, `expected fallback for ${JSON.stringify(unsafePaths)}`)
+  }
 })
 
 test("agent_snap_restore_plan passes cwd, id, options only when given, and the signal, and returns the plan as details", async () => {

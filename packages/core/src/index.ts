@@ -14,4 +14,5 @@ export {
 export * from "./coalesce.js"
 export * from "./confirm.js"
 export * from "./format.js"
+export { quoteName } from "./quote.js"
 export type { RestoreConfirmation } from "./confirmation.js"

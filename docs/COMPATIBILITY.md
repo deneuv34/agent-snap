@@ -103,9 +103,11 @@ contents.
 
 `agent-snap serve --restore` is the only entry that dispatches
 `snapshot.restore`. `SnapClient.restore` and the support check of
-`confirmRestore` are the only client paths that start it. No host tool calls
-the entry, and the CLI `restore` command runs in its own process without
-`serve --restore`. It reads requests and writes responses as `serve` does, with the
+`confirmRestore` are the only client paths that start it. In Pi, only the
+user-typed `/agent-snap-restore` TUI command calls `confirmRestore` and
+`SnapClient.restore`; no lifecycle hook or agent tool calls the entry, and the
+CLI `restore` command runs in its own process without `serve --restore`. It
+reads requests and writes responses as `serve` does, with the
 same request key checks and the same 4 MiB line limit, and it dispatches only
 these methods:
 
@@ -419,6 +421,8 @@ Public surface:
 - `SnapRestoreOutcomeUnknownError` (the restore request was sent and no valid response came back; `cwd` and `backup` name the restore)
 - `SnapProtocolError` (malformed child output)
 - `formatCreated`, `formatList`, `formatDetail`, `formatDiff`, `formatRestorePlan(plan, lastLine?)`, `formatRetentionReport`: the tool text every host returns, under the FR-11 quoting rule. `lastLine` replaces the restore plan's last line, which otherwise says that the plan changed nothing and that this release cannot apply a restore.
+- `quoteName(name)`: applies the FR-11 quoting rule used by host tool text, confirmation prompts, and Pi restore notifications.
+- `createCoalescedScheduler(delayMs)` / `CoalescedScheduler`: keyed trailing-edge debouncer with `trigger`, `cancel`, `pause`, `resume`, `flush`, and `dispose`. Nested `pause()`/`resume()` calls are reference-counted (clamped at 0), hold pending and new triggers until the outermost `resume()` schedules one coalesced run per held key, and `flush()` still drains held triggers immediately.
 - `diffPage(offset, maxPatchBytes)` and `restorePlanOptions(paths, offset, currentTree)`: build a `SnapDiffPage` and a `SnapRestorePlanOptions` from tool arguments that may be `undefined`, with only the options the caller set.
 
 `AGENT_SNAP_BIN` overrides the executable. Default timeout is **30 seconds**.
@@ -508,12 +512,13 @@ packed tarball through Pi 0.84.1, the floor of the range. Manifest keys:
 | --- | --- |
 | `session_start` | Awaited baseline (`session-start`). Failure is logged, not propagated. |
 | `agent_settled` | Coalesced snapshot, 1.5 s window. |
-| `session_shutdown` | Flush, then close the client. |
+| `session_shutdown` | Flush pending snapshots, dispose the scheduler, await baselines, and close both the `SnapLike` client and the separate restore `SnapClient`. |
 | `agent_snap_create` / `agent_snap_list` / `agent_snap_get` / `agent_snap_diff` | Tools. |
-| `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)` | Tool. One page of the restore plan, as Git evidence text. Read-only. Needs a binary that answers `snapshot.restore_plan`. Pi has no command for it. |
+| `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)` | Tool. One page of the restore plan, as Git evidence text. Read-only. Needs a binary that answers `snapshot.restore_plan`. Ends with the `/agent-snap-restore` command line (with `--all`, inline shell-safe paths, or the fallback wording for non-shell-safe paths). |
 | `agent_snap_retention_report(offset?, cwd?)` | Tool. One page of the retention report, as Git evidence text. Read-only. Needs a binary that answers `snapshot.retention_report`. Ends with a line for the person. Pi has no command for it and no tool or command that deletes. |
 | `agent-snap-create` / `agent-snap-list` / `agent-snap-get <id>` / `agent-snap-diff <from> <to>` | Commands. |
-| Origin | Host `pi`; source `session-start`, `agent-settled`, `tool`, or `command`. |
+| `agent-snap-restore <id> --all` / `agent-snap-restore <id> <path>...` | Confirmed restore command (FR-16). Runs only when `ctx.mode === "tui"` and `ctx.hasUI === true` while `ctx.isIdle()` is true. Pauses automatic snapshots until it ends, confirms via `confirmRestore` and applies via a separate `SnapClient` instance (10-minute timeout on both), quotes paths and any `result.error` in user notifications, and never logs `result.error`. Paths with spaces or tabs are not accepted here. |
+| Origin | Host `pi`; source `session-start`, `agent-settled`, `tool`, `command`, or `restore-backup`. |
 | Skills | Ships `agent-snap`, `agent-snap-review`, and `agent-snap-restore-plan` under `skills/`, declared in `pi.skills`. |
 
 The packaged extension must expose `package.json` and `dist/` at the extension
