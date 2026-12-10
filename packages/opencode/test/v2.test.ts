@@ -65,6 +65,7 @@ function fakeClient() {
       restorePlans.push({ cwd, id, options, signal })
       const empty: SnapRestorePlan = {
         snapshot: { id, commit: "a".repeat(40), tree: "b".repeat(40) },
+        ...(options?.paths === undefined ? {} : { paths: options.paths }),
         current_tree: "c".repeat(40),
         result_tree: "b".repeat(40),
         applicable: true,
@@ -298,13 +299,43 @@ test("restore plan passes id, cwd, options only when given, and the signal", asy
     const signal = new AbortController().signal
     const output = await plan?.execute({ id: "a" }, toolContext("ses_1", signal))
     assert.match(String(output?.content), /^Git evidence: restore plan \(read-only\)\nsnapshot a\nscope: whole tree\n/)
-    await plan?.execute({ id: "a", cwd: "/r", paths: ["src", "docs"], offset: 200, current_tree: "t" }, toolContext("ses_1", signal))
+    assert.equal(
+      String(output?.content).split("\n").at(-1),
+      "This plan changed nothing. A person can apply it from their own terminal with `agent-snap restore a --all`.",
+    )
+    const scoped = await plan?.execute({ id: "a", cwd: "/r", paths: ["src", "docs"], offset: 200, current_tree: "t" }, toolContext("ses_1", signal))
+    assert.equal(
+      String(scoped?.content).split("\n").at(-1),
+      "This plan changed nothing. A person can apply it from their own terminal with `agent-snap restore a --path src --path docs`.",
+    )
     await plan?.execute({ id: "a", cwd: "/r", offset: 0 }, toolContext("ses_1", signal))
     assert.deepEqual(restorePlans, [
       { cwd: "/session", id: "a", options: {}, signal },
       { cwd: "/r", id: "a", options: { paths: ["src", "docs"], offset: 200, currentTree: "t" }, signal },
       { cwd: "/r", id: "a", options: { offset: 0 }, signal },
     ])
+  } finally {
+    await cleanup?.()
+  }
+})
+
+test("restore plan formats the CLI command for shell-safe and unsafe scope paths", async () => {
+  const { client } = fakeClient()
+  const { host, tools } = fakeHost()
+  const cleanup = await setupAgentSnap(host, { client })
+  try {
+    const plan = tools.get("agent_snap_restore_plan")
+    const safe = await plan?.execute({ id: "snap-1", cwd: "/r", paths: ["a/b_c.d@1+2-3", "src/v2.ts"] }, toolContext())
+    assert.equal(
+      String(safe?.content).split("\n").at(-1),
+      "This plan changed nothing. A person can apply it from their own terminal with `agent-snap restore snap-1 --path a/b_c.d@1+2-3 --path src/v2.ts`.",
+    )
+
+    const omitted = "This plan changed nothing. A person can apply it from their own terminal with `agent-snap restore snap-1` and one `--path` for each scope path listed above."
+    for (const paths of [["-foo"], ["a b"], ["src/ok.ts", "$(id)"], ["src/ok.ts", "café.txt"]]) {
+      const unsafe = await plan?.execute({ id: "snap-1", cwd: "/r", paths }, toolContext())
+      assert.equal(String(unsafe?.content).split("\n").at(-1), omitted, `paths ${JSON.stringify(paths)} must omit scope paths`)
+    }
   } finally {
     await cleanup?.()
   }

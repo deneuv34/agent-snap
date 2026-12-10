@@ -715,7 +715,8 @@ const planTree = "9c1e7a3f00000000000000000000000000000000"
 const planSnapshot = { id: planID, commit: "1a2b3c4d5e6f0000000000000000000000000000", tree: "7f3e9b2a00000000000000000000000000000000" }
 const side = (oid: string, mode = "100644") => ({ mode, oid })
 const noTotals = { entries: 0, create: 0, modify: 0, type_change: 0, delete: 0, staged: 0, unstaged: 0, untracked: 0, blocked: 0 }
-const planNotice = "This plan changed nothing. This release cannot apply a restore."
+const planNotice = `This plan changed nothing. A person can apply it from their own terminal with \`agent-snap restore ${planID} --all\`.`
+const planNoticeOmittedPaths = `This plan changed nothing. A person can apply it from their own terminal with \`agent-snap restore ${planID}\` and one \`--path\` for each scope path listed above.`
 
 const applicablePlan: SnapRestorePlan = {
   snapshot: planSnapshot,
@@ -787,7 +788,7 @@ const blockedLines = [
   "3  create  src/cache.log  blocker: untracked_in_the_way",
   "4  delete  src/gone.go  flags: staged",
   "",
-  planNotice,
+  `This plan changed nothing. A person can apply it from their own terminal with \`agent-snap restore ${planID} --path src --path docs/missing\`.`,
 ]
 
 const middleTotals = { entries: 9, create: 3, modify: 3, type_change: 1, delete: 2, staged: 0, unstaged: 1, untracked: 0, blocked: 0 }
@@ -814,7 +815,7 @@ const middleHead = [
   `snapshot ${planID}`,
 ]
 
-const middleTail = (call: string) => [
+const middleTail = (call: string, lastLine: string) => [
   `current_tree ${planTree}`,
   "applicable: yes",
   "9 entries: 3 create, 3 modify, 1 type_change, 2 delete. 0 staged, 1 unstaged, 0 untracked, 0 blocked.",
@@ -825,14 +826,22 @@ const middleTail = (call: string) => [
   "",
   `Entries from 5 on are not shown. Call agent_snap_restore_plan with ${call}, offset 4, and current_tree ${planTree}.`,
   "",
-  planNotice,
+  lastLine,
 ]
 
-const middleLines = [...middleHead, "scope: paths", "  src", ...middleTail("the same id and paths")]
+const middleLines = [
+  ...middleHead,
+  "scope: paths",
+  "  src",
+  ...middleTail(
+    "the same id and paths",
+    `This plan changed nothing. A person can apply it from their own terminal with \`agent-snap restore ${planID} --path src\`.`,
+  ),
+]
 
 const { paths: _scope, ...wholeMiddlePage } = middlePage
 
-const wholeMiddleLines = [...middleHead, "scope: whole tree", ...middleTail("the same id")]
+const wholeMiddleLines = [...middleHead, "scope: whole tree", ...middleTail("the same id", planNotice)]
 
 const emptyPlan: SnapRestorePlan = {
   snapshot: planSnapshot,
@@ -923,6 +932,72 @@ test("agent_snap_restore_plan names the offset and current_tree of the next page
 test("agent_snap_restore_plan reports an empty plan and an offset past the end", async () => {
   assert.equal(await runRestorePlan(emptyPlan), emptyPlanLines.join("\n"))
   assert.equal(await runRestorePlan(pastEndPlan), pastEndLines.join("\n"))
+})
+
+test("agent_snap_restore_plan prints the CLI command for whole-tree and shell-safe scoped plans", async () => {
+  const whole = await runRestorePlan(emptyPlan)
+  const wholeLines = whole.split("\n")
+  assert.equal(wholeLines[wholeLines.length - 1], planNotice)
+  assert.equal(wholeLines[wholeLines.length - 2], "")
+  assert.doesNotMatch(planNotice, /\b(run|execute|invoke|call)\b/i)
+
+  const safePaths = ["a/b_c.d@1+2-3", "A/Z0-9", ".dotfile"]
+  const scoped = await runRestorePlan({ ...emptyPlan, paths: safePaths })
+  const scopedLines = scoped.split("\n")
+  assert.equal(
+    scopedLines[scopedLines.length - 1],
+    `This plan changed nothing. A person can apply it from their own terminal with \`agent-snap restore ${planID} --path a/b_c.d@1+2-3 --path A/Z0-9 --path .dotfile\`.`,
+  )
+  assert.equal(scopedLines[scopedLines.length - 2], "")
+})
+
+test("agent_snap_restore_plan omits scope paths starting with a dash or holding unsafe characters", async () => {
+  const unsafeSinglePaths = [
+    "-foo",
+    "--all",
+    "-",
+    "",
+    "dir/with space.txt",
+    "a;rm -rf /",
+    "$(id)",
+    "`id`",
+    "it's.txt",
+    'say"hi".txt',
+    "line1\nline2",
+    "trailing\n",
+    "café.txt",
+    "日本.txt",
+  ]
+  for (const path of unsafeSinglePaths) {
+    const text = await runRestorePlan({ ...emptyPlan, paths: [path] })
+    const lines = text.split("\n")
+    assert.equal(lines[lines.length - 1], planNoticeOmittedPaths, `path ${JSON.stringify(path)} must be omitted from the CLI command`)
+    assert.equal(lines[lines.length - 2], "")
+  }
+
+  const mixedCases = [
+    ["-bad", "src/ok.ts"],
+    ["src/ok.ts", "bad path", "docs/ok.md"],
+    ["src/ok.ts", "docs/ok.md", "semi;colon"],
+  ]
+  for (const paths of mixedCases) {
+    const text = await runRestorePlan({ ...emptyPlan, paths })
+    const lines = text.split("\n")
+    assert.equal(lines[lines.length - 1], planNoticeOmittedPaths, `mixed paths ${JSON.stringify(paths)} must omit all paths from the CLI command`)
+  }
+})
+
+test("agent_snap_restore_plan description names the read-only boundary and CLI command", async () => {
+  const { client } = restorePlanClient(emptyPlan)
+  const plugin = createAgentSnapPlugin({ client, directory: "/repo" })
+  try {
+    const description = plugin.tool?.agent_snap_restore_plan.description ?? ""
+    assert.doesNotMatch(description, /cannot apply a restore/i)
+    assert.match(description, /read-only/i)
+    assert.ok(description.includes("agent-snap restore"))
+  } finally {
+    await plugin.dispose?.()
+  }
 })
 
 test("agent_snap_restore_plan passes cwd, id, options only when given, and the abort signal", async () => {

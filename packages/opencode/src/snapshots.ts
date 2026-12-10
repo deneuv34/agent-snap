@@ -9,9 +9,23 @@ import {
   formatRetentionReport,
   restorePlanOptions,
   type SnapLike,
+  type SnapRestorePlan,
 } from "@agent-snap/core"
 
 const HOST = "opencode"
+const SHELL_SAFE_PATH = /^[A-Za-z0-9._/@+][A-Za-z0-9._/@+-]*$/
+const RESTORE_PLAN_PREFIX = "This plan changed nothing. A person can apply it from their own terminal with"
+
+function restorePlanLastLine(plan: SnapRestorePlan): string {
+  if (plan.paths === undefined) {
+    return `${RESTORE_PLAN_PREFIX} \`agent-snap restore ${plan.snapshot.id} --all\`.`
+  }
+  if (plan.paths.length > 0 && plan.paths.every((path) => SHELL_SAFE_PATH.test(path))) {
+    const flags = plan.paths.map((path) => `--path ${path}`).join(" ")
+    return `${RESTORE_PLAN_PREFIX} \`agent-snap restore ${plan.snapshot.id} ${flags}\`.`
+  }
+  return `${RESTORE_PLAN_PREFIX} \`agent-snap restore ${plan.snapshot.id}\` and one \`--path\` for each scope path listed above.`
+}
 
 export const DESCRIPTIONS = {
   create:
@@ -20,7 +34,7 @@ export const DESCRIPTIONS = {
   get: "Describe one agent-snap snapshot by id: its commit, tree, parent, and the files changed since its parent. Read-only. Snapshot ids come from agent_snap_list or agent_snap_create.",
   diff: "Show what changed between two agent-snap snapshots as Git hunks. Read-only. Snapshot ids come from agent_snap_list. Large diffs are paged: pass the offset the output names. Cite findings by path and hunk header.",
   restorePlan:
-    "Show what restoring a snapshot would change in the working tree, and what would block it. Read-only: it changes nothing, and this release cannot apply a restore. Snapshot ids come from agent_snap_list. Large plans are paged: pass the offset and current_tree the output names.",
+    "Show what restoring a snapshot would change in the working tree, and what would block it. Read-only: it changes nothing; a person applies a restore from their own terminal with agent-snap restore. Snapshot ids come from agent_snap_list. Large plans are paged: pass the offset and current_tree the output names.",
   retentionReport:
     "List every snapshot namespace in the repository with its worktree, ref counts, oldest and newest snapshot, the state of latest, and a digest. Read-only: it changes nothing. Large reports are paged: pass the offset the output names.",
   reason: "Why the snapshot is being taken",
@@ -190,7 +204,8 @@ export function createAgentSnap(deps: AgentSnapDeps): AgentSnap {
     },
     async restorePlan(cwd, args, signal) {
       open()
-      return formatRestorePlan(await client.restorePlan(cwd, args.id, restorePlanOptions(args.paths, args.offset, args.current_tree), signal))
+      const plan = await client.restorePlan(cwd, args.id, restorePlanOptions(args.paths, args.offset, args.current_tree), signal)
+      return formatRestorePlan(plan, restorePlanLastLine(plan))
     },
     async retentionReport(cwd, args, signal) {
       open()
