@@ -21,8 +21,10 @@ working. See the repository README for full details.
   tool honours the caller's abort signal. `agent_snap_diff` returns one page of Git
   evidence and names the `offset` of the next page.
   `agent_snap_restore_plan` returns one page of a read-only restore plan,
-  names the `offset` and `current_tree` of the next page, and changes
-  nothing. This release cannot apply a restore.
+  names the `offset` and `current_tree` of the next page, and ends with the
+  `agent-snap restore` command for a person to apply from their own terminal
+  (naming scope paths only when every path uses ASCII letters, digits, `.`,
+  `_`, `/`, `@`, `+`, and `-` and does not start with `-`). No tool restores.
   `agent_snap_retention_report` returns one page of a read-only report of every
   snapshot namespace, names the `offset` of the next page, and ends with a line
   for the person. No tool deletes. Tool text prints a path, a
