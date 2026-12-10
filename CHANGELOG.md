@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- `agent-snap restore <id> [--cwd <dir>] (--all | --path <path>...)` applies
+  one snapshot to working-tree files in its own process (FR-16, never starts
+  `serve --restore`). Standard input, output, and error must each be the
+  controlling terminal. It requires `--all` or at least one `--path`, refuses
+  both together, and has no `--yes`. Before planning or backing up, it checks
+  machine and worktree support (refusing Windows, Git older than 2.30, an
+  unusable lock file, and filesystems that do not record change times with exit
+  `1`). It plans (reading at most 5 pages and listing up to 20 unstaged or
+  untracked entries before up to 20 other entries), creates a safety backup
+  (`source: restore-backup`, no host), prints the prompt with a fresh
+  6-hex-digit code from `crypto/rand`, and restores only after that exact code
+  is typed on the terminal. Interrupts during the write or step-11 check are
+  discarded and print the `kill -TERM -<pgid>` stop command. It prints a summary
+  to the terminal (quoting paths and `error`, naming the backup ID and both next
+  steps for `stopped` and `unknown`, and never saying nothing was written for
+  any result) and the restore result object (section 8.6) as JSON to stdout. It
+  exits `0` (`applied`/`already_applied`), `1` (error before write), `3`
+  (`stopped`/`unknown`), or `4` (refused, nothing written), even when the
+  terminal hangs up during the write; any other status means the outcome is
+  unknown. See docs/DIAGNOSTICS.md.
 - `confirmRestore(client, request, ask, options?)` mints the single-use
   `RestoreConfirmation` that `SnapClient.restore` requires (FR-16). It checks
   restore support through a package-internal `serve --restore` `ping` with
@@ -18,8 +38,8 @@
   `confirmRestore` invokes load-time copies of `SnapClient.prototype` methods,
   so non-`SnapClient` objects throw `TypeError` and subclass, own-property, or
   prototype overrides cannot forge a plan or backup. Internal mint/spend and
-  support-check helpers stay unexported from `@agent-snap/core`. No CLI command
-  or host calls `confirmRestore` or `SnapClient.restore` yet.
+  support-check helpers stay unexported from `@agent-snap/core`. No host calls
+  `confirmRestore` or `SnapClient.restore` yet.
 - `SnapClient.restore(confirmation, options?)` applies one confirmed restore
   (FR-16). It starts its own `agent-snap serve --restore` process, under the
   guardian in a restore mode that never tears down a started write, and it

@@ -20,8 +20,9 @@ that decision, with install and rollback steps.
 
 1. A Go core (`cmd/agent-snap`) exposes `create` / `list` / `get` / `diff` / `restore-plan` / `retention-report` / `ping` as
    direct JSON commands and a long-running JSONL `serve` mode on stdin/stdout.
-   A person can drop one snapshot namespace from a terminal with `drop`, which
-   no JSONL method, client, or host tool can reach.
+   A person can restore a snapshot to the working tree with `restore` or drop
+   one snapshot namespace with `drop`, each from a controlling terminal after
+   typing a random code; neither is reachable through `serve` or host tools.
 2. Thin TypeScript adapters launch and reuse the Go subprocess:
    - `@agent-snap/opencode` — an OpenCode plugin (baseline at
      `session.created`, coalesced snapshot at `session.idle`, plus
@@ -91,6 +92,7 @@ agent-snap create "before big refactor" --cwd /path/to/repo   # prints snapshot 
 agent-snap list --cwd /path/to/repo --limit 10                # prints {"snapshots": [...]}
 agent-snap diff <from-id> <to-id> --cwd /path/to/repo         # prints one diff page
 agent-snap restore-plan <id> --cwd /path/to/repo              # prints one restore plan page, writes nothing
+agent-snap restore <id> --cwd /path/to/repo --all             # asks for a typed code, then restores working-tree files
 agent-snap retention-report --cwd /path/to/repo               # prints one page of snapshot namespaces, writes nothing
 agent-snap drop <namespace> --digest <digest> --cwd /path/to/repo  # asks for a typed code, then deletes that namespace's refs
 agent-snap ping                                               # {"status":"ok","version":...}
@@ -277,10 +279,23 @@ nothing.
 `-32003` means that the recomputed plan is not applicable, `-32004` that the
 request's values come from different plans or backups, and `-32005` that another
 restore holds the worktree's lock. `SnapClient.restore` and the support check
-of `confirmRestore` are the only client paths that start the entry. No CLI
-command or host tool reaches it. See FR-16 in
-[`docs/BLINK_SPEC.md`](docs/BLINK_SPEC.md) and
-[`docs/RESTORE.md`](docs/RESTORE.md).
+of `confirmRestore` are the only client paths that start the entry. No host
+tool reaches it yet.
+
+The CLI exposes confirmed restores directly in its own process as
+`agent-snap restore <id> [--cwd <dir>] (--all | --path <path>...)` (it never
+starts `serve --restore`). Standard input, output, and error must each be the
+controlling terminal. It requires `--all` or at least one `--path` and has no
+`--yes`. After checking machine and worktree support, it plans, records a safety
+backup (`source: restore-backup`, no host), prints the prompt with a fresh
+6-hex-digit code from `crypto/rand`, restores only after that exact code is
+typed on the terminal, prints a summary to the terminal, and prints the restore
+result object (section 8.6) as JSON to stdout. It exits `0` for `applied` or
+`already_applied`, `1` for an error before any write, `3` for `stopped` or
+`unknown`, and `4` for a refusal that wrote nothing; any other status means the
+outcome is unknown. It refuses on Windows and on Git older than 2.30. See FR-16
+in [`docs/BLINK_SPEC.md`](docs/BLINK_SPEC.md), [`docs/RESTORE.md`](docs/RESTORE.md),
+and [`docs/DIAGNOSTICS.md`](docs/DIAGNOSTICS.md).
 
 ## Adapters
 
@@ -461,10 +476,11 @@ AGENT_SNAP_BIN="$PWD/bin/agent-snap" bun run pack-check    # bun pm pack, npm in
 ## Roadmap
 
 - **Restore (`snapshot.restore`)** — the core, its one-shot entry
-  `agent-snap serve --restore`, `SnapClient.restore`, and `confirmRestore` are
-  built. No CLI command or host calls them yet. A restore writes files into the
-  working tree, so the remaining layers ship separately, each with its own
-  safety tests: the CLI command and the Pi command.
+  `agent-snap serve --restore`, `SnapClient.restore`, `confirmRestore`, and the
+  interactive CLI command `agent-snap restore` are built. No host tool or
+  command calls `confirmRestore` or `SnapClient.restore` yet. Remaining Phase 5
+  layers: the Pi `/agent-snap-restore` command, the OpenCode plan tool's CLI
+  hint, and Windows support.
 - Selective retention by age or count. It waits for an operator decision,
   because deleting items while `latest` stays frees no disk.
 

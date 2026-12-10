@@ -6,7 +6,7 @@ secrets, or full file listings.
 
 ## What is safe to record
 
-- Operation (`create`, `list`, `diff`, `restore-plan`, `retention-report`, `drop`, `ping`, `serve --restore`, `close`, teardown)
+- Operation (`create`, `list`, `diff`, `restore-plan`, `restore`, `retention-report`, `drop`, `ping`, `serve --restore`, `close`, teardown)
 - JSON-RPC error code and the error message returned by the core
 - Repository *existence* / "not a git repository", never file bodies
 - Snapshot id, commit id, reason string, `reused`, origin `source` and `host`
@@ -94,6 +94,45 @@ the stderr was longer, it starts with
 A failed create must not leave an unobserved checkpoint. If the client
 timed out or aborted, assume teardown started and do not trust a late
 stdout snapshot.
+
+## CLI restore
+
+`agent-snap restore <id> [--cwd <dir>] (--all | --path <path>...)` applies one
+snapshot to working-tree files in its own process after a person types a fresh
+6-hex-digit code from `crypto/rand` printed on the controlling terminal (FR-16).
+It never writes `HEAD`, the real index, or normal refs, and it never starts
+`serve --restore`.
+
+Exit status: `0` `applied` or `already_applied`, `1` error before any write, `3`
+`stopped` or `unknown`, `4` refusal that wrote nothing. The CLI never exits `2`
+on purpose; any status other than `0`, `1`, `3`, and `4` (including Go's `2` on
+a panic or a signal termination) means the outcome is unknown.
+
+**Stopping a hung write or post-write check by hand.** Pressing `Ctrl-C` during
+step 10 or step 11 does not stop Git; the CLI prints the `kill -TERM -<pgid>`
+command for the active Git process group and keeps waiting. To stop a hung
+filter from another terminal, run in that worktree:
+
+1. `cat "$(git rev-parse --git-path agent-snap-restore.lock)"` prints the lock
+   line. An empty or absent file means no restore holds the lock. Act only on a
+   `write <pgid>` or `check <pgid>` line, never on `core <pid>`.
+2. `pgrep -l -g <pgid>` lists the processes in that group. Stop the group only
+   when the list shows `git` and its filters.
+3. `kill -TERM -<pgid>` stops it. Stopping a `write` leaves the working tree
+   part way (`stopped`, exit `3`); stopping a `check` writes nothing and leaves
+   the outcome `unknown` (exit `3`). **Never delete the lock file.**
+
+| Symptom | Likely cause | What to check |
+| --- | --- | --- |
+| `a restore needs a terminal as standard input, standard output, and standard error` (exit `4`) | Standard input, output, or error is not the controlling terminal, as when an agent's shell tool runs the command | Run `agent-snap restore` from your own terminal. Nothing was written, and no backup was created. |
+| `restore plan is not applicable` (exit `4`) | The plan has repository blockers, unmatched scope paths, or blocked entries | Run the printed `agent-snap restore-plan` command, resolve the blockers or narrow `--path`, and run `restore` again. Nothing was written, and no backup was created. |
+| `restore plan is too large to review in the prompt` (exit `4`) | The first 5 pages (1,000 entries) did not contain all unstaged or untracked entries | Narrow the scope with `--path` or inspect the full plan with `agent-snap restore-plan`. Nothing was written, and no backup was created. |
+| `working tree changed since the plan` / `a planned file changed during the restore` / `repository configuration changed during the restore` (exit `4`) | The working tree or repository config changed between planning, backup, prompt, and write | Run `agent-snap restore` again to re-plan. Nothing was written; any backup already created stays in the timeline. |
+| `another restore is running in this worktree: <holder>` (exit `4`) | Another restore holds `<git dir>/agent-snap-restore.lock` | Wait for it to finish, or follow the stop recipe above if a filter is hung. Never delete the lock file. Nothing was written. |
+| `Restore declined` or `restore cancelled before the write` (exit `4`) | The typed line did not match the printed random code (including typing the backup ID's last 6 hex digits), input ended, or `SIGINT`/`SIGTERM` arrived before step 10 | Run `agent-snap restore` again if you still want to apply it. Nothing was written; the safety backup stays in the timeline. |
+| Outcome `stopped` (exit `3`) | Git failed or was stopped after the write started; files may have changed | Never assume nothing was written. Use the safety backup ID and the two printed next steps: run `agent-snap restore-plan` toward the snapshot to see what is left and finish the move, or run `agent-snap restore <backup>` with the same scope to go back (which records its own backup first). Do not log `error` in shared logs. |
+| Outcome `unknown` (exit `3`) | Git exited `0` with a post-write capture differing from `result_tree` (for example, a line-ending rule after `HEAD` moved since the snapshot), Git failed while the capture matched `result_tree`, or the step-11 capture failed | Check the two printed next steps (`restore-plan` toward the snapshot, or `restore` of the backup with the same scope). When `HEAD` moved from CRLF to LF under `core.autocrlf=true`, the snapshot's bytes are on disk even though the re-capture differs. |
+| `open restore lock:` / `restore lock … is not a regular file with one link` / `restore needs a file system that records change times` / `restore needs git 2.30 or later` / `restore is not supported on Windows yet` (exit `1`) | Machine or worktree support check failed before planning | Inspect the lock path or move to a supported OS/Git/filesystem. No plan and no backup were created. |
 
 ## Namespace drop
 

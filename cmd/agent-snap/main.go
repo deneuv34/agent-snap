@@ -25,6 +25,8 @@ Usage:
                                                show one page of the diff between two snapshots, print JSON
   agent-snap restore-plan <id> [--cwd <dir>] [--path <path>]... [--offset <n>] [--current-tree <oid>]
                                                show one page of the plan to restore a snapshot, print JSON. Writes nothing.
+  agent-snap restore <id> [--cwd <dir>] (--all | --path <path>...)
+                                               apply a snapshot to the working tree, after you type a code on the terminal
   agent-snap retention-report [--cwd <dir>] [--offset <n>]
                                                show one page of the snapshot namespaces in the repository, print JSON. Writes nothing.
   agent-snap ping                              print protocol version info
@@ -35,7 +37,11 @@ Usage:
                                                delete every snapshot ref of one namespace, after you type a code on the terminal
 
 Snapshots are stored as hidden git refs (refs/agent-snapshots/...). HEAD and the
-real index are never touched.`
+real index are never touched.
+
+Restore exits 0 (applied or already_applied), 1 (error before any write),
+3 (stopped or unknown), or 4 (refused, nothing written). Any other status
+means the outcome is unknown.`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -77,6 +83,9 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return nil
 	case "drop":
 		os.Exit(runDrop(ctx, args[1:], stdout))
+		return nil
+	case "restore":
+		os.Exit(runRestore(ctx, args[1:], stdout))
 		return nil
 	case "create":
 		cwd, reason, err := flags(args[1:])
