@@ -422,7 +422,7 @@ Public surface:
 - `SnapProtocolError` (malformed child output)
 - `formatCreated`, `formatList`, `formatDetail`, `formatDiff`, `formatRestorePlan(plan, lastLine?)`, `formatRetentionReport`: the tool text every host returns, under the FR-11 quoting rule. `lastLine` replaces the restore plan's last line, which otherwise says that the plan changed nothing and that this release cannot apply a restore.
 - `quoteName(name)`: applies the FR-11 quoting rule used by host tool text, confirmation prompts, and Pi restore notifications.
-- `createCoalescedScheduler(delayMs)` / `CoalescedScheduler`: keyed trailing-edge debouncer with `trigger`, `cancel`, `pause`, `resume`, `flush`, and `dispose`. Nested `pause()`/`resume()` calls are reference-counted (clamped at 0), hold pending and new triggers until the outermost `resume()` schedules one coalesced run per held key, and `flush()` still drains held triggers immediately.
+- `createCoalescedScheduler(delayMs)` / `CoalescedScheduler`: keyed trailing-edge debouncer with `trigger`, `cancel`, `pause`, `resume`, `flush`, and `dispose`. Nested `pause()`/`resume()` calls are reference-counted (clamped at 0), hold pending, queued, and new triggers until the outermost `resume()` schedules one coalesced run per held key, resolve `pause()` once already-started runs settle, and `flush()` still drains held triggers immediately.
 - `diffPage(offset, maxPatchBytes)` and `restorePlanOptions(paths, offset, currentTree)`: build a `SnapDiffPage` and a `SnapRestorePlanOptions` from tool arguments that may be `undefined`, with only the options the caller set.
 
 `AGENT_SNAP_BIN` overrides the executable. Default timeout is **30 seconds**.

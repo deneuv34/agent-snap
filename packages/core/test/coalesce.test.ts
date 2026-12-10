@@ -198,3 +198,39 @@ test("dispose clears held triggers while paused", async () => {
   await sleep(80)
   assert.equal(runs, 0)
 })
+
+test("pause drains in-flight work and defers queued chained runs until resume", async () => {
+  const scheduler = createCoalescedScheduler(10)
+  const firstGate = Promise.withResolvers<void>()
+  const enteredFirst = Promise.withResolvers<void>()
+  const started: string[] = []
+
+  scheduler.trigger("repo", async () => {
+    started.push("first")
+    enteredFirst.resolve()
+    await firstGate.promise
+  })
+  await enteredFirst.promise
+
+  scheduler.trigger("repo", async () => {
+    started.push("queued-second")
+  })
+  await sleep(30)
+
+  let pauseSettled = false
+  const pausing = scheduler.pause().then(() => {
+    pauseSettled = true
+  })
+  await sleep(20)
+  assert.equal(pauseSettled, false, "pause must wait for already-running callback")
+
+  firstGate.resolve()
+  await pausing
+  assert.equal(pauseSettled, true)
+  assert.deepEqual(started, ["first"], "queued second callback must not start while paused")
+
+  scheduler.resume()
+  await sleep(50)
+  assert.deepEqual(started, ["first", "queued-second"], "deferred queued callback runs once after resume")
+  scheduler.dispose()
+})

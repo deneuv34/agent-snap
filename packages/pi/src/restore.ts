@@ -200,8 +200,9 @@ export function createRestoreCommandHandler(
       return
     }
 
-    scheduler.pause()
+    const paused = scheduler.pause()
     try {
+      await paused
       const confirmation = await confirmRestore(
         restoreClient,
         { cwd: ctx.cwd, snapshot: parsed.id, scope: parsed.scope, host: HOST },
