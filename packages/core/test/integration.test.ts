@@ -54,13 +54,15 @@ function pgrep(args: string[]): string[] {
 }
 
 /**
- * Fail-closed per-PID command line: any ps failure throws.
+ * Fail-closed per-PID command line: only an empty no-match (status 1, no
+ * stderr) for an exited PID returns ""; any other ps failure throws.
  */
 function commandOf(pid: number): string {
   try {
     return execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).trim()
   } catch (err) {
     const { status, stderr } = execErr(err)
+    if (status === 1 && stderr.trim().length === 0) return ""
     throw new Error(`ps -o command= -p ${pid} failed (status ${status}): ${stderr}`)
   }
 }
@@ -84,6 +86,7 @@ function processState(pid: number): "gone" | "zombie" | "live" {
 
 test("inspection helpers fail closed instead of masking errors", () => {
   assert.throws(() => pgrep(["--definitely-not-a-pgrep-flag"]), /failed/)
+  assert.throws(() => commandOf(-1), /failed/)
   assert.throws(() => processState(-1), /failed/)
 })
 
