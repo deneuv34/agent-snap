@@ -23,18 +23,17 @@ const (
 )
 
 func TestRestoreFlags(t *testing.T) {
-	cwd, id, scope, err := restoreFlags([]string{testSnapID, "--all", "--cwd", "/repo"})
-	if err != nil || cwd != "/repo" || id != testSnapID || scope.Paths() != nil {
-		t.Fatalf("got %q %q %v %v", cwd, id, scope.Paths(), err)
+	cwd, explicitCwd, id, scope, err := restoreFlags([]string{testSnapID, "--all", "--cwd", "/repo"})
+	if err != nil || cwd != "/repo" || !explicitCwd || id != testSnapID || scope.Paths() != nil {
+		t.Fatalf("got %q %v %q %v %v", cwd, explicitCwd, id, scope.Paths(), err)
 	}
-	cwd, id, scope, err = restoreFlags([]string{"--path", "src/a.go", "--path", "docs", testSnapID, "--cwd", "/repo"})
-	if err != nil || cwd != "/repo" || id != testSnapID || strings.Join(scope.Paths(), ",") != "src/a.go,docs" {
-		t.Fatalf("got %q %q %v %v", cwd, id, scope.Paths(), err)
+	cwd, explicitCwd, id, scope, err = restoreFlags([]string{"--path", "src/a.go", "--path", "docs", testSnapID, "--cwd", "/repo"})
+	if err != nil || cwd != "/repo" || !explicitCwd || id != testSnapID || strings.Join(scope.Paths(), ",") != "src/a.go,docs" {
+		t.Fatalf("got %q %v %q %v %v", cwd, explicitCwd, id, scope.Paths(), err)
 	}
-	if _, _, scope, err := restoreFlags([]string{testSnapID, "--path", "-dash"}); err != nil || strings.Join(scope.Paths(), ",") != "-dash" {
-		t.Fatalf("leading-dash --path value failed: %v %v", scope.Paths(), err)
+	if _, explicit, _, scope, err := restoreFlags([]string{testSnapID, "--path", "-dash"}); err != nil || explicit || strings.Join(scope.Paths(), ",") != "-dash" {
+		t.Fatalf("leading-dash --path value failed: explicit=%v paths=%v err=%v", explicit, scope.Paths(), err)
 	}
-
 	var tooMany []string
 	for i := range 101 {
 		tooMany = append(tooMany, "--path", fmt.Sprintf("p%d", i))
@@ -70,7 +69,7 @@ func TestRestoreFlags(t *testing.T) {
 		{"too many paths", append([]string{testSnapID}, tooMany...), "invalid --path"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if _, _, _, err := restoreFlags(c.args); err == nil || !strings.Contains(err.Error(), c.want) {
+			if _, _, _, _, err := restoreFlags(c.args); err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("restoreFlags(%q) = %v, want error containing %q", c.args, err, c.want)
 			}
 		})
@@ -198,7 +197,7 @@ func TestRestoreSummaryText(t *testing.T) {
 			r := base
 			r.Outcome = outcome
 			r.AfterTree = testTreeA
-			text := restoreSummary(r)
+			text := restoreSummary(r, "")
 			assertNeverSaysNothingWritten(t, text)
 			assertNoRawControlBytes(t, text)
 			if !strings.Contains(text, testSnapID) || !strings.Contains(text, testBackupID) {
@@ -217,7 +216,7 @@ func TestRestoreSummaryText(t *testing.T) {
 				r.Totals = snapshot.RestoreTotals{Planned: 2, AtTarget: 1, AtCurrent: 1}
 				r.AtTarget = []string{"src/a.go"}
 				r.AtCurrent = []string{"docs/bad\x1b[31m.txt"}
-				text := restoreSummary(r)
+				text := restoreSummary(r, "")
 
 				assertNeverSaysNothingWritten(t, text)
 				assertNoRawControlBytes(t, text)
@@ -241,7 +240,7 @@ func TestRestoreSummaryText(t *testing.T) {
 				r := base
 				r.Outcome = outcome
 				r.Error = "git exited with status 128"
-				text := restoreSummary(r)
+				text := restoreSummary(r, "")
 
 				assertNeverSaysNothingWritten(t, text)
 				assertNoRawControlBytes(t, text)
@@ -260,7 +259,7 @@ func TestRestoreSummaryText(t *testing.T) {
 				r := base
 				r.Outcome = outcome
 				r.Paths = []string{"dir with space/x;rm -rf /"}
-				text := restoreSummary(r)
+				text := restoreSummary(r, "")
 
 				assertNeverSaysNothingWritten(t, text)
 				assertNoRawControlBytes(t, text)
@@ -269,6 +268,30 @@ func TestRestoreSummaryText(t *testing.T) {
 				}
 				if !strings.Contains(text, "dir with space/x;rm -rf /") {
 					t.Fatalf("unsafe path should still be named in summary:\n%s", text)
+				}
+			})
+
+			t.Run(string(outcome)+" explicit cwd preserved in recovery commands", func(t *testing.T) {
+				r := base
+				r.Outcome = outcome
+				r.Paths = []string{"src/a.go"}
+				safe := restoreSummary(r, "/other/worktree")
+				for _, want := range []string{
+					"agent-snap restore-plan " + testSnapID + " --cwd /other/worktree --path src/a.go",
+					"agent-snap restore " + testSnapID + " --cwd /other/worktree --path src/a.go",
+					"agent-snap restore " + testBackupID + " --cwd /other/worktree --path src/a.go",
+				} {
+					if !strings.Contains(safe, want) {
+						t.Errorf("summary lacks %q:\n%s", want, safe)
+					}
+				}
+				unsafe := restoreSummary(r, "/dir with space;id")
+				assertNoRawControlBytes(t, unsafe)
+				if strings.Contains(unsafe, "--cwd /dir with space") {
+					t.Fatalf("unsafe cwd must not be emitted raw:\n%s", unsafe)
+				}
+				if !strings.Contains(unsafe, "(pass --cwd for directory: /dir with space;id)") {
+					t.Fatalf("unsafe cwd should be named in note:\n%s", unsafe)
 				}
 			})
 		}
@@ -299,7 +322,7 @@ func TestRestorePromptText(t *testing.T) {
 		otherTotal:     25,
 		stoppedAtLimit: true,
 	}
-	text := restorePromptText(data, testBackupID, "a1b2c3")
+	text := restorePromptText(data, testBackupID, "a1b2c3", "")
 	assertNoRawControlBytes(t, text)
 	for _, want := range []string{
 		testSnapID,
@@ -322,6 +345,16 @@ func TestRestorePromptText(t *testing.T) {
 	}
 	if strings.Index(text, "Unstaged or untracked") > strings.Index(text, "Other entries") {
 		t.Fatalf("unstaged/untracked group must come before other entries:\n%s", text)
+	}
+
+	withCwd := restorePromptText(data, testBackupID, "a1b2c3", "/other/worktree")
+	for _, want := range []string{
+		"agent-snap restore-plan " + testSnapID + " --cwd /other/worktree --path src",
+		"agent-snap diff " + testBackupID + " " + testSnapID + " --cwd /other/worktree",
+	} {
+		if !strings.Contains(withCwd, want) {
+			t.Errorf("prompt with explicit cwd lacks %q:\n%s", want, withCwd)
+		}
 	}
 }
 

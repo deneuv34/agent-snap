@@ -45,34 +45,44 @@ func quotedPathList(paths []string) string {
 	return strings.Join(quoted, ", ")
 }
 
-func restorePlanCommand(id string, paths []string) string {
-	if len(paths) == 0 {
-		return fmt.Sprintf("agent-snap restore-plan %s", id)
+func formatCommandWithScope(base string, paths []string, cwd string, includeAll bool) string {
+	var b strings.Builder
+	b.WriteString(base)
+	var notes []string
+	if cwd != "" {
+		if isShellSafePath(cwd) {
+			fmt.Fprintf(&b, " --cwd %s", cwd)
+		} else {
+			notes = append(notes, fmt.Sprintf("--cwd for directory: %s", quoteValue(cwd)))
+		}
 	}
-	if allShellSafePaths(paths) {
-		var b strings.Builder
-		fmt.Fprintf(&b, "agent-snap restore-plan %s", id)
+	if len(paths) == 0 {
+		if includeAll {
+			b.WriteString(" --all")
+		}
+	} else if allShellSafePaths(paths) {
 		for _, p := range paths {
 			fmt.Fprintf(&b, " --path %s", p)
 		}
-		return b.String()
+	} else {
+		notes = append(notes, fmt.Sprintf("--path for each scope path: %s", quotedPathList(paths)))
 	}
-	return fmt.Sprintf("agent-snap restore-plan %s (pass --path for each scope path: %s)", id, quotedPathList(paths))
+	if len(notes) > 0 {
+		fmt.Fprintf(&b, " (pass %s)", strings.Join(notes, " and "))
+	}
+	return b.String()
 }
 
-func restoreApplyCommand(id string, paths []string) string {
-	if len(paths) == 0 {
-		return fmt.Sprintf("agent-snap restore %s --all", id)
-	}
-	if allShellSafePaths(paths) {
-		var b strings.Builder
-		fmt.Fprintf(&b, "agent-snap restore %s", id)
-		for _, p := range paths {
-			fmt.Fprintf(&b, " --path %s", p)
-		}
-		return b.String()
-	}
-	return fmt.Sprintf("agent-snap restore %s (pass --path for each scope path: %s)", id, quotedPathList(paths))
+func restorePlanCommand(id string, paths []string, cwd string) string {
+	return formatCommandWithScope("agent-snap restore-plan "+id, paths, cwd, false)
+}
+
+func restoreApplyCommand(id string, paths []string, cwd string) string {
+	return formatCommandWithScope("agent-snap restore "+id, paths, cwd, true)
+}
+
+func restoreDiffCommand(backupID, snapshotID, cwd string) string {
+	return formatCommandWithScope(fmt.Sprintf("agent-snap diff %s %s", backupID, snapshotID), nil, cwd, false)
 }
 
 func formatPlanTotals(t snapshot.PlanTotals) string {
@@ -105,7 +115,7 @@ func formatPlanEntry(e snapshot.PlanEntry) string {
 	return b.String()
 }
 
-func restoreBlockedText(plan snapshot.RestorePlan) string {
+func restoreBlockedText(plan snapshot.RestorePlan, cwd string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "agent-snap: restore plan is not applicable. %s\n", nothingWritten)
 	if len(plan.Blockers) > 0 {
@@ -139,19 +149,19 @@ func restoreBlockedText(plan snapshot.RestorePlan) string {
 			fmt.Fprintf(&b, "    ... and %d more blocked entries\n", plan.Totals.Blocked-shownBlocked)
 		}
 	}
-	fmt.Fprintf(&b, "Run %s to list every blocker.\n", restorePlanCommand(plan.Snapshot.ID, plan.Paths))
+	fmt.Fprintf(&b, "Run %s to list every blocker.\n", restorePlanCommand(plan.Snapshot.ID, plan.Paths, cwd))
 	return b.String()
 }
 
-func restoreTooLargeText(plan snapshot.RestorePlan) string {
+func restoreTooLargeText(plan snapshot.RestorePlan, cwd string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "agent-snap: restore plan is too large to review in the prompt (first 1,000 entries did not include all unstaged or untracked entries). %s\n", nothingWritten)
 	fmt.Fprintf(&b, "  totals: %s\n", formatPlanTotals(plan.Totals))
-	fmt.Fprintf(&b, "Narrow the restore with --path or inspect the full plan with %s.\n", restorePlanCommand(plan.Snapshot.ID, plan.Paths))
+	fmt.Fprintf(&b, "Narrow the restore with --path or inspect the full plan with %s.\n", restorePlanCommand(plan.Snapshot.ID, plan.Paths, cwd))
 	return b.String()
 }
 
-func restorePromptText(data restorePromptData, backupID, code string) string {
+func restorePromptText(data restorePromptData, backupID, code, cwd string) string {
 	plan := data.plan
 	var b strings.Builder
 	fmt.Fprintf(&b, "Restore snapshot %s\n", plan.Snapshot.ID)
@@ -192,8 +202,8 @@ func restorePromptText(data restorePromptData, backupID, code string) string {
 		b.WriteString("Note: read the first 1,000 entries; additional entries are not shown.\n")
 	}
 	fmt.Fprintf(&b, "Safety backup: %s\n", backupID)
-	fmt.Fprintf(&b, "List every entry: %s\n", restorePlanCommand(plan.Snapshot.ID, plan.Paths))
-	fmt.Fprintf(&b, "Show diff: agent-snap diff %s %s\n", backupID, plan.Snapshot.ID)
+	fmt.Fprintf(&b, "List every entry: %s\n", restorePlanCommand(plan.Snapshot.ID, plan.Paths, cwd))
+	fmt.Fprintf(&b, "Show diff: %s\n", restoreDiffCommand(backupID, plan.Snapshot.ID, cwd))
 	fmt.Fprintf(&b, "Code: %s\n", code)
 	b.WriteString("Type the code and press Enter to restore. Anything else, an empty line, or Ctrl-C writes nothing.\n")
 	return b.String()
@@ -247,7 +257,7 @@ func writeIncompleteDetails(b *strings.Builder, r snapshot.RestoreResult) {
 	}
 }
 
-func restoreSummary(r snapshot.RestoreResult) string {
+func restoreSummary(r snapshot.RestoreResult, cwd string) string {
 	var b strings.Builder
 	scope := restoreScopeLabel(r.Paths)
 	switch r.Outcome {
@@ -262,8 +272,8 @@ func restoreSummary(r snapshot.RestoreResult) string {
 		fmt.Fprintf(&b, "Safety backup: %s (holds the working tree from before this restore).\n", r.Backup.ID)
 		writeIncompleteDetails(&b, r)
 		b.WriteString("Next steps:\n")
-		fmt.Fprintf(&b, "  Finish the move: run %s and then %s.\n", restorePlanCommand(r.Snapshot.ID, r.Paths), restoreApplyCommand(r.Snapshot.ID, r.Paths))
-		fmt.Fprintf(&b, "  Go back: run %s (records its own backup first).\n", restoreApplyCommand(r.Backup.ID, r.Paths))
+		fmt.Fprintf(&b, "  Finish the move: run %s and then %s.\n", restorePlanCommand(r.Snapshot.ID, r.Paths, cwd), restoreApplyCommand(r.Snapshot.ID, r.Paths, cwd))
+		fmt.Fprintf(&b, "  Go back: run %s (records its own backup first).\n", restoreApplyCommand(r.Backup.ID, r.Paths, cwd))
 	default:
 		fmt.Fprintf(&b, "Restore ended with an unknown outcome for snapshot %s (%s); files may have changed.\n", r.Snapshot.ID, scope)
 		fmt.Fprintf(&b, "Safety backup: %s (holds the working tree from before this restore).\n", r.Backup.ID)
@@ -273,8 +283,8 @@ func restoreSummary(r snapshot.RestoreResult) string {
 		}
 		writeIncompleteDetails(&b, r)
 		b.WriteString("Next steps:\n")
-		fmt.Fprintf(&b, "  See which paths differ and finish the move: run %s and then %s.\n", restorePlanCommand(r.Snapshot.ID, r.Paths), restoreApplyCommand(r.Snapshot.ID, r.Paths))
-		fmt.Fprintf(&b, "  Go back: run %s (records its own backup first).\n", restoreApplyCommand(r.Backup.ID, r.Paths))
+		fmt.Fprintf(&b, "  See which paths differ and finish the move: run %s and then %s.\n", restorePlanCommand(r.Snapshot.ID, r.Paths, cwd), restoreApplyCommand(r.Snapshot.ID, r.Paths, cwd))
+		fmt.Fprintf(&b, "  Go back: run %s (records its own backup first).\n", restoreApplyCommand(r.Backup.ID, r.Paths, cwd))
 	}
 	return b.String()
 }

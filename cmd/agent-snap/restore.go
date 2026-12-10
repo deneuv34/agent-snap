@@ -62,10 +62,14 @@ func runRestore(ctx context.Context, args []string, stdout io.Writer) int {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	cwd, id, scope, err := restoreFlags(args)
+	cwd, explicitCwd, id, scope, err := restoreFlags(args)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "agent-snap:", err)
 		return restoreFailed
+	}
+	cmdCwd := ""
+	if explicitCwd {
+		cmdCwd = cwd
 	}
 
 	tty, err := openTerminal()
@@ -97,7 +101,7 @@ func runRestore(ctx context.Context, args []string, stdout io.Writer) int {
 		return restoreFailed
 	}
 
-	promptData, code := planRestoreForPrompt(ctx, store, id, scope)
+	promptData, code := planRestoreForPrompt(ctx, store, id, scope, cmdCwd)
 	if code != 0 {
 		return code
 	}
@@ -134,7 +138,7 @@ func runRestore(ctx context.Context, args []string, stdout io.Writer) int {
 		fmt.Fprintln(os.Stderr, "agent-snap: generate confirmation code:", err)
 		return restoreFailed
 	}
-	if _, err := io.WriteString(tty, restorePromptText(promptData, backup.ID, confirmCode)); err != nil {
+	if _, err := io.WriteString(tty, restorePromptText(promptData, backup.ID, confirmCode, cmdCwd)); err != nil {
 		fmt.Fprintf(os.Stderr, "agent-snap: write prompt: %v. %s Backup %s stays in the timeline.\n", err, nothingWritten, backup.ID)
 		return restoreRefused
 	}
@@ -171,7 +175,7 @@ func runRestore(ctx context.Context, args []string, stdout io.Writer) int {
 		defer mu.Unlock()
 		answered = true
 		exitCode = restoreOutcomeExit(result.Outcome)
-		_, _ = io.WriteString(tty, restoreSummary(result))
+		_, _ = io.WriteString(tty, restoreSummary(result, cmdCwd))
 		_ = printJSON(stdout, result)
 	}
 	if err := storeRestore(store, ctx, req, onDiscarded, onAnswer); err != nil {
@@ -183,7 +187,7 @@ func runRestore(ctx context.Context, args []string, stdout io.Writer) int {
 	return exitCode
 }
 
-func restoreFlags(args []string) (cwd, id string, scope snapshot.Scope, err error) {
+func restoreFlags(args []string) (cwd string, explicitCwd bool, id string, scope snapshot.Scope, err error) {
 	cwd = defaultCwd()
 	var (
 		all        bool
@@ -196,44 +200,45 @@ func restoreFlags(args []string) (cwd, id string, scope snapshot.Scope, err erro
 			all = true
 		case "--cwd", "--path":
 			if i+1 >= len(args) {
-				return "", "", scope, fmt.Errorf("flag %s requires a value", args[i])
+				return "", false, "", scope, fmt.Errorf("flag %s requires a value", args[i])
 			}
 			if args[i] == "--cwd" {
 				cwd = args[i+1]
+				explicitCwd = true
 			} else {
 				paths = append(paths, args[i+1])
 			}
 			i++
 		default:
 			if strings.HasPrefix(args[i], "-") {
-				return "", "", scope, fmt.Errorf("unknown flag %q", args[i])
+				return "", false, "", scope, fmt.Errorf("unknown flag %q", args[i])
 			}
 			positional = append(positional, args[i])
 		}
 	}
 	if len(positional) != 1 {
-		return "", "", scope, fmt.Errorf("expected exactly one snapshot id, got %d", len(positional))
+		return "", false, "", scope, fmt.Errorf("expected exactly one snapshot id, got %d", len(positional))
 	}
 	if !snapshot.ValidID(positional[0]) {
-		return "", "", scope, fmt.Errorf("invalid snapshot id %q", positional[0])
+		return "", false, "", scope, fmt.Errorf("invalid snapshot id %q", positional[0])
 	}
 	if all && len(paths) > 0 {
-		return "", "", scope, errors.New("--all and --path cannot be used together")
+		return "", false, "", scope, errors.New("--all and --path cannot be used together")
 	}
 	if !all && len(paths) == 0 {
-		return "", "", scope, errors.New("restore requires --all or at least one --path")
+		return "", false, "", scope, errors.New("restore requires --all or at least one --path")
 	}
 	if all {
-		return cwd, positional[0], snapshot.WholeTree(), nil
+		return cwd, explicitCwd, positional[0], snapshot.WholeTree(), nil
 	}
 	scope, err = snapshot.ParseScope(paths)
 	if err != nil {
-		return "", "", scope, fmt.Errorf("invalid --path: %w", err)
+		return "", false, "", scope, fmt.Errorf("invalid --path: %w", err)
 	}
-	return cwd, positional[0], scope, nil
+	return cwd, explicitCwd, positional[0], scope, nil
 }
 
-func planRestoreForPrompt(ctx context.Context, store *snapshot.Store, id string, scope snapshot.Scope) (restorePromptData, int) {
+func planRestoreForPrompt(ctx context.Context, store *snapshot.Store, id string, scope snapshot.Scope, cmdCwd string) (restorePromptData, int) {
 	first, err := storePlanRestore(store, ctx, id, snapshot.PlanQuery{Scope: scope, Offset: 0})
 	if err != nil {
 		if isRestoreCancelled(ctx, err) {
@@ -244,7 +249,7 @@ func planRestoreForPrompt(ctx context.Context, store *snapshot.Store, id string,
 		return restorePromptData{}, restoreFailed
 	}
 	if !first.Applicable {
-		fmt.Fprint(os.Stderr, restoreBlockedText(first))
+		fmt.Fprint(os.Stderr, restoreBlockedText(first, cmdCwd))
 		return restorePromptData{}, restoreRefused
 	}
 
@@ -287,7 +292,7 @@ func planRestoreForPrompt(ctx context.Context, store *snapshot.Store, id string,
 			return restorePromptData{}, restoreFailed
 		}
 		if !next.Applicable {
-			fmt.Fprint(os.Stderr, restoreBlockedText(next))
+			fmt.Fprint(os.Stderr, restoreBlockedText(next, cmdCwd))
 			return restorePromptData{}, restoreRefused
 		}
 		page = next
@@ -297,7 +302,7 @@ func planRestoreForPrompt(ctx context.Context, store *snapshot.Store, id string,
 
 	stoppedAtLimit := page.NextOffset > 0 && pagesRead >= restorePromptMaxPages
 	if stoppedAtLimit && len(flagged) < wantFlagged {
-		fmt.Fprint(os.Stderr, restoreTooLargeText(first))
+		fmt.Fprint(os.Stderr, restoreTooLargeText(first, cmdCwd))
 		return restorePromptData{}, restoreRefused
 	}
 

@@ -480,8 +480,8 @@ func restoreStoppedAndUnknownNameBothNextSteps(t *testing.T) {
 		assertNoRawControlBytes(t, summary)
 		for _, want := range []string{
 			res.Backup.ID,
-			"agent-snap restore-plan " + snap.ID + " --path src",
-			"agent-snap restore " + res.Backup.ID + " --path src",
+			restorePlanCommand(snap.ID, []string{"src"}, f.dir),
+			restoreApplyCommand(res.Backup.ID, []string{"src"}, f.dir),
 			"Git error: " + quoteValue(res.Error),
 		} {
 			if !strings.Contains(summary, want) {
@@ -528,8 +528,8 @@ func restoreStoppedAndUnknownNameBothNextSteps(t *testing.T) {
 		for _, want := range []string{
 			res.Backup.ID,
 			"line-ending",
-			"agent-snap restore-plan " + snap.ID + " --path src",
-			"agent-snap restore " + res.Backup.ID + " --path src",
+			restorePlanCommand(snap.ID, []string{"src"}, f.dir),
+			restoreApplyCommand(res.Backup.ID, []string{"src"}, f.dir),
 		} {
 			if !strings.Contains(summary, want) {
 				t.Errorf("unknown summary lacks %q:\n%s", want, summary)
@@ -558,8 +558,8 @@ func restoreStoppedAndUnknownNameBothNextSteps(t *testing.T) {
 		assertNoRawControlBytes(t, summary)
 		for _, want := range []string{
 			res.Backup.ID,
-			"agent-snap restore-plan " + f.before.ID + " --path src",
-			"agent-snap restore " + res.Backup.ID + " --path src",
+			restorePlanCommand(f.before.ID, []string{"src"}, f.dir),
+			restoreApplyCommand(res.Backup.ID, []string{"src"}, f.dir),
 			`Git error: "git exited with status 128\n\033[31mforged stderr"`,
 		} {
 			if !strings.Contains(summary, want) {
