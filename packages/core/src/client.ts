@@ -75,8 +75,11 @@ export class SnapProtocolError extends Error {
   }
 }
 
+const RESTORE_UNSUPPORTED_MESSAGE = "the installed agent-snap cannot apply restores; upgrade agent-snap"
+const WINDOWS_RESTORE_UNSUPPORTED = "restore is not supported on Windows yet"
+
 export class SnapRestoreUnsupportedError extends Error {
-  constructor(message = "the installed agent-snap cannot apply restores; upgrade agent-snap") {
+  constructor(message = RESTORE_UNSUPPORTED_MESSAGE) {
     super(message)
     this.name = "SnapRestoreUnsupportedError"
   }
@@ -161,13 +164,60 @@ interface RestoreSession {
   readonly reject: (error: Error) => void
 }
 
+interface InternalRequestOptions {
+  signal?: AbortSignal
+  timeoutMs?: number
+}
+
+interface RequestBudget {
+  readonly deadline: number
+  readonly totalMs: number
+}
+
+export interface RestoreSupported {
+  readonly supported: true
+}
+
+export interface RestoreUnsupported {
+  readonly supported: false
+  readonly reason: string
+}
+
+export type RestoreSupportCheck = RestoreSupported | RestoreUnsupported
+
 type AssertNever<T extends never> = T
 type _RestoreExcludedFromSnapLike = AssertNever<Extract<keyof SnapLike, "restore">>
 
 const PING_ID = 1
 const RESTORE_ID = 2
-const MAX_TIMEOUT_MS = 2_147_483_647
+export const MAX_TIMEOUT_MS = 2_147_483_647
 
+const requestDeadlines = new WeakMap<AbortSignal, RequestBudget>()
+
+export function setRequestDeadline(signal: AbortSignal, deadline: number, totalMs: number): void {
+  requestDeadlines.set(signal, { deadline, totalMs })
+}
+
+let readClientTimeoutMs: (client: SnapClient) => number
+let runRestoreSupportCheck: (
+  client: SnapClient,
+  cwd: string,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+) => Promise<RestoreSupportCheck>
+
+export function clientTimeoutMs(client: SnapClient): number {
+  return readClientTimeoutMs(client)
+}
+
+export function checkRestoreSupport(
+  client: SnapClient,
+  cwd: string,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+): Promise<RestoreSupportCheck> {
+  return runRestoreSupportCheck(client, cwd, signal, timeoutMs)
+}
 function restoreStillRunningMessage(cwd: string): string {
   return (
     `a restore in ${JSON.stringify(cwd)} is still running, and close() did not stop its write. ` +
@@ -921,6 +971,11 @@ export class SnapClient {
   #originDropLogged = false
   #restores = new Set<RestoreRun>()
 
+  static {
+    readClientTimeoutMs = (client) => client.#timeoutMs
+    runRestoreSupportCheck = (client, cwd, signal, timeoutMs) => client.#checkRestoreSupport(cwd, signal, timeoutMs)
+  }
+
   constructor(options: SnapClientOptions = {}) {
     this.#bin = options.bin ?? SnapClient.defaultBin()
     this.#serveArgs = frozenServeArgs(options.serveArgs ?? ["serve"])
@@ -947,20 +1002,20 @@ export class SnapClient {
   }
 
   async ping(signal?: AbortSignal): Promise<PingResult> {
-    return this.request<PingResult>("ping", undefined, { signal })
+    return this.#request<PingResult>("ping", undefined, { signal })
   }
 
   async create(cwd: string, reason?: string, signal?: AbortSignal, origin?: SnapOrigin): Promise<SnapSnapshot> {
     const params: Record<string, unknown> = { cwd }
     if (reason && reason.trim().length > 0) params.reason = reason
     if (origin?.source === undefined && origin?.host === undefined) {
-      return this.request<SnapSnapshot>("snapshot.create", params, { signal })
+      return this.#request<SnapSnapshot>("snapshot.create", params, { signal })
     }
     const withOrigin = { ...params }
     if (origin.source !== undefined) withOrigin.source = origin.source
     if (origin.host !== undefined) withOrigin.host = origin.host
     try {
-      return await this.request<SnapSnapshot>("snapshot.create", withOrigin, { signal })
+      return await this.#request<SnapSnapshot>("snapshot.create", withOrigin, { signal })
     } catch (error) {
       if (!rejectsOrigin(error)) throw error
     }
@@ -973,25 +1028,25 @@ export class SnapClient {
       this.#originDropLogged = true
       this.#log("agent-snap binary does not accept snapshot origin; creating snapshots without source and host. Upgrade agent-snap to record them.")
     }
-    return this.request<SnapSnapshot>("snapshot.create", params, { signal })
+    return this.#request<SnapSnapshot>("snapshot.create", params, { signal })
   }
 
   async list(cwd: string, limit?: number, signal?: AbortSignal): Promise<SnapSnapshot[]> {
     const params: Record<string, unknown> = { cwd }
     if (limit !== undefined && limit > 0) params.limit = limit
-    const result = await this.request<SnapListResult>("snapshot.list", params, { signal })
+    const result = await this.#request<SnapListResult>("snapshot.list", params, { signal })
     return result.snapshots ?? []
   }
 
   async get(cwd: string, id: string, signal?: AbortSignal): Promise<SnapSnapshotDetail> {
-    return this.request<SnapSnapshotDetail>("snapshot.get", { cwd, id }, { signal })
+    return this.#request<SnapSnapshotDetail>("snapshot.get", { cwd, id }, { signal })
   }
 
   async diff(cwd: string, from: string, to: string, page?: SnapDiffPage, signal?: AbortSignal): Promise<SnapDiff> {
     const params: Record<string, unknown> = { cwd, from, to }
     if (page?.offset !== undefined) params.offset = page.offset
     if (page?.maxPatchBytes !== undefined) params.max_patch_bytes = page.maxPatchBytes
-    return this.request<SnapDiff>("snapshot.diff", params, { signal })
+    return this.#request<SnapDiff>("snapshot.diff", params, { signal })
   }
 
   async restorePlan(cwd: string, id: string, options?: SnapRestorePlanOptions, signal?: AbortSignal): Promise<SnapRestorePlan> {
@@ -1000,7 +1055,7 @@ export class SnapClient {
     if (options?.offset !== undefined) params.offset = options.offset
     if (options?.currentTree !== undefined) params.current_tree = options.currentTree
     try {
-      return await this.request<SnapRestorePlan>("snapshot.restore_plan", params, { signal })
+      return await this.#request<SnapRestorePlan>("snapshot.restore_plan", params, { signal })
     } catch (error) {
       if (error instanceof SnapRpcError && error.code === -32601) throw new SnapRestorePlanUnsupportedError()
       throw error
@@ -1011,13 +1066,161 @@ export class SnapClient {
     const params: Record<string, unknown> = { cwd }
     if (offset !== undefined) params.offset = offset
     try {
-      return await this.request<SnapRetentionReport>("snapshot.retention_report", params, { signal })
+      return await this.#request<SnapRetentionReport>("snapshot.retention_report", params, { signal })
     } catch (error) {
       if (error instanceof SnapRpcError && error.code === -32601) throw new SnapRetentionReportUnsupportedError()
       throw error
     }
   }
 
+  async #checkRestoreSupport(cwd: string, signal: AbortSignal | undefined, timeoutMs: number): Promise<RestoreSupportCheck> {
+    if (process.platform === "win32") {
+      return { supported: false, reason: WINDOWS_RESTORE_UNSUPPORTED }
+    }
+    if (this.#closing) {
+      throw new Error("agent-snap client is closing")
+    }
+    if (signal?.aborted) {
+      throw abortError()
+    }
+    if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMEOUT_MS) {
+      throw new RangeError(`agent-snap restore support check timeoutMs must be a positive finite number up to ${MAX_TIMEOUT_MS}`)
+    }
+    if (process.env.AGENT_SNAP_GUARDIAN !== undefined) {
+      throw new Error("agent-snap supervisor cannot start: this host's executable ran its own entrypoint instead of the supervisor script")
+    }
+
+    const env = this.#env === undefined ? process.env : { ...process.env, ...this.#env }
+    const guardianEnv: NodeJS.ProcessEnv = { ...env, AGENT_SNAP_GUARDIAN: "restore" }
+    if (process.versions.bun !== undefined) guardianEnv.BUN_BE_BUN = "1"
+    const child = spawn(process.execPath, ["--eval", GUARDIAN_SCRIPT, this.#bin, "serve", "--restore"], {
+      stdio: ["pipe", "pipe", "inherit", "pipe", "pipe"],
+      env: guardianEnv,
+      detached: true,
+    }) as SnapChild
+    const control = child.stdio[3] as Writable
+    control.on("error", (err) => this.#log(`agent-snap control pipe error: ${err.message}`))
+    child.stdin.on("error", (err) => this.#log(`agent-snap restore support stdin error: ${err.message}`))
+    const rl = createInterface({ input: child.stdout })
+    const reportRl = createInterface({ input: child.stdio[4] as Readable })
+
+    let failure: Error | undefined
+    let startFailure: string | undefined
+    let coreExited = false
+    let teardownStarted = false
+
+    const stopCheck = (error: Error): void => {
+      if (failure !== undefined) return
+      failure = error
+      teardownStarted = true
+      child.stdin.end()
+      this.#startTeardown(child, error.message)
+      rl.close()
+      reportRl.close()
+    }
+
+    const run: RestoreRun = {
+      cwd,
+      sent: false,
+      settled: Promise.resolve(),
+      stop: stopCheck,
+    }
+    this.#restores.add(run)
+
+    const timer = setTimeout(() => {
+      stopCheck(new Error(`agent-snap restore support check timed out after ${timeoutMs}ms`))
+    }, timeoutMs)
+    const onAbort = (): void => {
+      stopCheck(abortError())
+    }
+    signal?.addEventListener("abort", onAbort, { once: true })
+    child.on("error", (err) => {
+      this.#log(`agent-snap supervisor error: ${err.message}`)
+      stopCheck(new Error(`agent-snap supervisor failed to start: ${err.message}`))
+    })
+
+    const reports = (async () => {
+      for await (const line of reportRl) {
+        if (line.startsWith("spawn-error ")) {
+          startFailure = line.slice("spawn-error ".length)
+        } else if (line.startsWith("child-exit ")) {
+          coreExited = true
+          this.#log(`agent-snap restore support check exited (${line.slice("child-exit ".length).trim()})`)
+        }
+      }
+    })()
+
+    try {
+      try {
+        child.stdin.write(JSON.stringify({ id: PING_ID, method: "ping", params: { cwd } }) + "\n")
+        child.stdin.end()
+      } catch (err) {
+        stopCheck(new Error(`agent-snap restore ping write failed: ${err instanceof Error ? err.message : String(err)}`))
+      }
+
+      for await (const line of rl) {
+        const text = line.trim()
+        if (text.length === 0) continue
+        let message: unknown
+        try {
+          message = JSON.parse(text)
+        } catch {
+          message = undefined
+        }
+        if (!isRecord(message) || message.id !== PING_ID) {
+          throw new SnapProtocolError("agent-snap serve --restore sent an unexpected line before its ping response")
+        }
+        if ("error" in message && "result" in message) {
+          throw new SnapProtocolError("agent-snap serve --restore sent a ping response with both result and error")
+        }
+        if ("error" in message) {
+          throw validateError(message.error)
+        }
+        validateResult("ping", message.result)
+        if (failure !== undefined) {
+          throw failure
+        }
+        if (signal?.aborted) {
+          throw abortError()
+        }
+        const restore = (message.result as Record<string, unknown>).restore
+        if (restore === "supported") {
+          return { supported: true }
+        }
+        if (restore === undefined) {
+          return { supported: false, reason: RESTORE_UNSUPPORTED_MESSAGE }
+        }
+        if (typeof restore === "string" && restore.length > 0) {
+          return { supported: false, reason: restore }
+        }
+        throw new SnapProtocolError("ping result has a malformed restore field")
+      }
+
+      if (failure !== undefined) throw failure
+      await reports
+      if (failure !== undefined) throw failure
+      if (coreExited) {
+        return { supported: false, reason: RESTORE_UNSUPPORTED_MESSAGE }
+      }
+      if (startFailure === undefined) {
+        throw new Error("agent-snap supervisor exited before the restore process answered")
+      }
+      if (startFailure.includes("ENOENT")) {
+        throw new Error(`agent-snap binary not found at "${this.#bin}" — install it (go install ./cmd/agent-snap) or set AGENT_SNAP_BIN`)
+      }
+      throw new Error(`agent-snap failed to start: ${startFailure}`)
+    } finally {
+      clearTimeout(timer)
+      signal?.removeEventListener("abort", onAbort)
+      this.#restores.delete(run)
+      rl.close()
+      reportRl.close()
+      if (!teardownStarted) {
+        this.#startTeardown(child, "agent-snap restore support check finished")
+      }
+      await reports.catch(() => {})
+    }
+  }
   /**
    * Applies one confirmed restore through its own `serve --restore` process.
    * It is not on SnapLike, so lifecycle code and agent tools cannot call it.
@@ -1031,7 +1234,7 @@ export class SnapClient {
       throw new TypeError("agent-snap restore needs an unused confirmation from confirmRestore")
     }
     if (process.platform === "win32") {
-      throw new SnapRestoreUnsupportedError("restore is not supported on Windows yet")
+      throw new SnapRestoreUnsupportedError(WINDOWS_RESTORE_UNSUPPORTED)
     }
     if (this.#closing) {
       throw new Error("agent-snap client is closing")
@@ -1371,9 +1574,26 @@ export class SnapClient {
     if (method === "snapshot.restore") {
       throw new TypeError('agent-snap request "snapshot.restore" is not available through SnapClient.request')
     }
+    return this.#request<T>(method, params, options)
+  }
+
+  async #request<T>(method: string, params?: Record<string, unknown>, options: InternalRequestOptions = {}): Promise<T> {
     const signal = options.signal
     if (signal?.aborted) {
       throw abortError()
+    }
+    const budget = signal !== undefined ? requestDeadlines.get(signal) : undefined
+    let timeoutMs = options.timeoutMs ?? this.#timeoutMs
+    let reportTimeoutMs = timeoutMs
+    if (budget !== undefined) {
+      reportTimeoutMs = budget.totalMs
+      const remaining = budget.deadline - Date.now()
+      if (remaining <= 0) {
+        throw new Error(`agent-snap request "${method}" timed out after ${reportTimeoutMs}ms`)
+      }
+      timeoutMs = options.timeoutMs === undefined ? remaining : Math.min(options.timeoutMs, remaining)
+    } else if (timeoutMs <= 0) {
+      throw new Error(`agent-snap request "${method}" timed out after ${reportTimeoutMs}ms`)
     }
     this.#ensureStarted()
     const child = this.#child
@@ -1396,9 +1616,9 @@ export class SnapClient {
         settled = true
         signal?.removeEventListener("abort", onAbort)
         this.#pending.delete(id)
-        this.#startTeardown(child, `agent-snap request "${method}" timed out after ${this.#timeoutMs}ms`)
-        reject(new Error(`agent-snap request "${method}" timed out after ${this.#timeoutMs}ms`))
-      }, this.#timeoutMs)
+        this.#startTeardown(child, `agent-snap request "${method}" timed out after ${reportTimeoutMs}ms`)
+        reject(new Error(`agent-snap request "${method}" timed out after ${reportTimeoutMs}ms`))
+      }, timeoutMs)
       signal?.addEventListener("abort", onAbort, { once: true })
       this.#pending.set(id, {
         child,
@@ -1698,8 +1918,13 @@ export class SnapClient {
       verify()
     }, GUARDIAN_WAIT_MS)
     const control = child.stdio[3] as Writable | undefined
-    if (control === undefined || control === null || !control.writable) {
+    if (control === undefined || control === null) {
       fail(new Error(`agent-snap supervisor (pid ${pid}) has no control channel`))
+      return
+    }
+    if (!control.writable) {
+      // The supervisor already closed fd 3 while exiting; let the exit
+      // listener (or the hard deadline) settle by observation only.
       return
     }
     control.write("shutdown\n", (err) => {

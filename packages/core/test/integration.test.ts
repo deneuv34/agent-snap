@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { SnapClient, SnapRestoreOutcomeUnknownError, SnapRpcError, type SnapRestoreResult } from "../src/index.js"
+import { SnapClient, SnapRestoreOutcomeUnknownError, SnapRpcError, confirmRestore, type SnapRestoreResult } from "../src/index.js"
 import { mintRestoreConfirmation, type RestoreConfirmation } from "../src/confirmation.js"
 import { GUARDIAN_SCRIPT } from "../src/guardian.js"
 import { GUARDIAN_WAIT_MS, KILL_GRACE_MS } from "../src/teardown.js"
@@ -785,4 +785,109 @@ test("close during a hung write rejects after GUARDIAN_WAIT_MS", { skip: restore
     assert.equal((await restore).outcome, "applied")
     await s.client.close()
   })
+})
+
+test("confirmRestore and SnapClient.restore work end-to-end for whole-tree and path-scoped restores", { skip: restoreSkip }, async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "agent-snap-confirm-it-")))
+  const dir = join(root, "repo")
+  mkdirSync(dir)
+  const client = new SnapClient({ bin })
+  try {
+    git(dir, ["init", "-b", "main"])
+    writeFileSync(join(dir, "a.txt"), "v1-a\n")
+    writeFileSync(join(dir, "b.txt"), "v1-b\n")
+    git(dir, ["add", "-A"])
+    git(dir, ["commit", "-m", "initial"])
+    const baseline = await client.create(dir, "baseline state")
+
+    writeFileSync(join(dir, "a.txt"), "v2-a\n")
+    writeFileSync(join(dir, "b.txt"), "v2-b\n")
+    writeFileSync(join(dir, "extra.txt"), "untracked\n")
+
+    let scopedPrompt = ""
+    const scoped = await confirmRestore(
+      client,
+      { cwd: dir, snapshot: baseline.id, scope: { paths: ["a.txt"] }, host: "test" },
+      (prompt) => {
+        scopedPrompt = prompt
+        const match = /^Code: ([0-9a-f]{6})$/m.exec(prompt)
+        assert.ok(match !== null)
+        return match[1]!
+      },
+    )
+    assert.equal(scoped.status, "confirmed")
+    assert.deepEqual(scoped.confirmation.paths, ["a.txt"])
+    assert.equal(scoped.backup.source, "restore-backup")
+    assert.equal(scoped.backup.host, "test")
+    assert.ok(scopedPrompt.includes(baseline.id))
+    assert.ok(scopedPrompt.includes("baseline state"))
+    assert.ok(scopedPrompt.includes(scoped.backup.id))
+    assert.ok(scopedPrompt.includes(`agent-snap restore-plan ${baseline.id} --path a.txt`))
+    assert.ok(scopedPrompt.includes(`agent-snap diff ${scoped.backup.id} ${baseline.id}`))
+
+    const scopedResult = await client.restore(scoped.confirmation)
+    assert.equal(scopedResult.outcome, "applied")
+    assert.deepEqual(scopedResult.paths, ["a.txt"])
+    assert.equal(readFileSync(join(dir, "a.txt"), "utf8"), "v1-a\n")
+    assert.equal(readFileSync(join(dir, "b.txt"), "utf8"), "v2-b\n")
+    assert.equal(readFileSync(join(dir, "extra.txt"), "utf8"), "untracked\n")
+    assert.equal((await client.get(dir, scoped.backup.id)).id, scoped.backup.id)
+    await assert.rejects(client.restore(scoped.confirmation), TypeError)
+
+    const listCountBeforeBlocked = (await client.list(dir, 100)).length
+    let blockedAsked = false
+    const blocked = await confirmRestore(
+      client,
+      { cwd: dir, snapshot: baseline.id, scope: { paths: ["does-not-exist.txt"] }, host: "test" },
+      () => {
+        blockedAsked = true
+        return "000000"
+      },
+    )
+    assert.equal(blocked.status, "blocked")
+    assert.deepEqual(blocked.plan.unmatched, ["does-not-exist.txt"])
+    assert.equal(blockedAsked, false)
+    assert.equal((await client.list(dir, 100)).length, listCountBeforeBlocked)
+
+    const whole = await confirmRestore(
+      client,
+      { cwd: dir, snapshot: baseline.id, scope: { all: true }, host: "test" },
+      (prompt) => {
+        const match = /^Code: ([0-9a-f]{6})$/m.exec(prompt)
+        assert.ok(match !== null)
+        return match[1]!
+      },
+    )
+    assert.equal(whole.status, "confirmed")
+    assert.equal("paths" in whole.confirmation, false)
+    const wholeResult = await client.restore(whole.confirmation)
+    assert.equal(wholeResult.outcome, "applied")
+    assert.equal(readFileSync(join(dir, "a.txt"), "utf8"), "v1-a\n")
+    assert.equal(readFileSync(join(dir, "b.txt"), "utf8"), "v1-b\n")
+    assert.equal(existsSync(join(dir, "extra.txt")), false)
+    assert.equal((await client.get(dir, whole.backup.id)).id, whole.backup.id)
+    await assert.rejects(client.restore(whole.confirmation), TypeError)
+    await assert.rejects(client.restore({ ...whole.confirmation }), TypeError)
+
+    const lockPath = join(dir, git(dir, ["rev-parse", "--git-path", "agent-snap-restore.lock"]))
+    rmSync(lockPath, { force: true })
+    symlinkSync(join(root, "nowhere"), lockPath)
+    const listCountBeforeUnsupported = (await client.list(dir, 100)).length
+    let unsupportedAsked = false
+    const unsupported = await confirmRestore(
+      client,
+      { cwd: dir, snapshot: baseline.id, scope: { all: true }, host: "test" },
+      () => {
+        unsupportedAsked = true
+        return "000000"
+      },
+    )
+    assert.equal(unsupported.status, "unsupported")
+    assert.ok(unsupported.reason.length > 0)
+    assert.equal(unsupportedAsked, false)
+    assert.equal((await client.list(dir, 100)).length, listCountBeforeUnsupported)
+  } finally {
+    await client.close().catch(() => {})
+    rmSync(root, { recursive: true, force: true })
+  }
 })

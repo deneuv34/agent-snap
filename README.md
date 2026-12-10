@@ -191,8 +191,17 @@ transport. It resolves for `applied` and `already_applied`. It rejects with
 was sent and no valid response says what the write did. Every other rejection
 means that nothing was written. An abort or a timeout never stops a write that
 has started. The method is not on `SnapLike`, and it refuses on Windows. It
-takes only a confirmation that the package mints, and nothing in this release
-mints one, so no host can call it yet.
+takes only a single-use confirmation minted by `confirmRestore`.
+
+`confirmRestore(client, request, ask, { signal?, timeoutMs? })` guides a human
+through confirming one restore (FR-16). It checks restore support through
+`serve --restore` `ping`, reads up to five plan pages, records and verifies a
+safety backup (`source: "restore-backup"`), builds a quoted confirmation prompt
+with a fresh six-lowercase-hex-digit code from `node:crypto`, and mints a
+single-use `RestoreConfirmation` only when `ask` returns that exact code. One
+shared `timeoutMs` deadline covers all requests up to `ask`; `AbortSignal`
+applies throughout. No host tool, hook, or CLI command calls `confirmRestore`
+or `SnapClient.restore` yet.
 
 `client.retentionReport(cwd, offset?, signal?)` returns one validated page of
 the retention report (section 8.7). It rejects with `SnapProtocolError` for a
@@ -267,9 +276,9 @@ nothing.
 
 `-32003` means that the recomputed plan is not applicable, `-32004` that the
 request's values come from different plans or backups, and `-32005` that another
-restore holds the worktree's lock. `SnapClient.restore` is the only client
-method that starts the entry, and nothing in this release mints the confirmation
-it needs. No CLI command or host tool reaches it. See FR-16 in
+restore holds the worktree's lock. `SnapClient.restore` and the support check
+of `confirmRestore` are the only client paths that start the entry. No CLI
+command or host tool reaches it. See FR-16 in
 [`docs/BLINK_SPEC.md`](docs/BLINK_SPEC.md) and
 [`docs/RESTORE.md`](docs/RESTORE.md).
 
@@ -452,12 +461,10 @@ AGENT_SNAP_BIN="$PWD/bin/agent-snap" bun run pack-check    # bun pm pack, npm in
 ## Roadmap
 
 - **Restore (`snapshot.restore`)** — the core, its one-shot entry
-  `agent-snap serve --restore`, and the client method `SnapClient.restore` are
-  built. The method takes only a confirmation that the package mints, and
-  nothing mints one yet, so no CLI command or host can restore. A restore writes
-  files into the working tree, so the remaining layers ship separately, each
-  with its own safety tests: a confirmation that only a person can give, the CLI
-  command, and the Pi command.
+  `agent-snap serve --restore`, `SnapClient.restore`, and `confirmRestore` are
+  built. No CLI command or host calls them yet. A restore writes files into the
+  working tree, so the remaining layers ship separately, each with its own
+  safety tests: the CLI command and the Pi command.
 - Selective retention by age or count. It waits for an operator decision,
   because deleting items while `latest` stays frees no disk.
 

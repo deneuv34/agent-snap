@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- `confirmRestore(client, request, ask, options?)` mints the single-use
+  `RestoreConfirmation` that `SnapClient.restore` requires (FR-16). It checks
+  restore support through a package-internal `serve --restore` `ping` with
+  `cwd` and closed stdin before planning, returns `unsupported` on Windows,
+  unsupported Git/file systems, or older binaries, reads up to five plan pages
+  (returning `blocked`, `changed`, or `too_large_to_review` before creating any
+  backup), records and verifies the safety backup (`source: "restore-backup"`),
+  and prompts with a fresh random six-lowercase-hex-digit code from
+  `node:crypto` (never derived from the backup ID). Every path and reason is
+  quoted with `quoteName`, unstaged and untracked entries are listed first (up
+  to 20 per group), and one shared `timeoutMs` deadline bounds every request up
+  to `ask` while `AbortSignal` applies before and after `ask`. `SnapClient`
+  routes `create`, `get`, and `restorePlan` through `#`-private `#request` and
+  `confirmRestore` invokes load-time copies of `SnapClient.prototype` methods,
+  so non-`SnapClient` objects throw `TypeError` and subclass, own-property, or
+  prototype overrides cannot forge a plan or backup. Internal mint/spend and
+  support-check helpers stay unexported from `@agent-snap/core`. No CLI command
+  or host calls `confirmRestore` or `SnapClient.restore` yet.
 - `SnapClient.restore(confirmation, options?)` applies one confirmed restore
   (FR-16). It starts its own `agent-snap serve --restore` process, under the
   guardian in a restore mode that never tears down a started write, and it

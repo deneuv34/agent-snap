@@ -1,3 +1,5 @@
+import type { RestoreConfirmation } from "./confirmation.js"
+
 export interface SnapOrigin {
   source?: string
   host?: string
@@ -169,6 +171,73 @@ export interface SnapRestoreOptions {
   signal?: AbortSignal
   timeoutMs?: number
 }
+
+export interface ConfirmRestoreAllScope {
+  all: true
+  paths?: never
+}
+
+export interface ConfirmRestorePathsScope {
+  all?: never
+  paths: readonly string[]
+}
+
+export type ConfirmRestoreScope = ConfirmRestoreAllScope | ConfirmRestorePathsScope
+
+export interface ConfirmRestoreRequest {
+  cwd: string
+  snapshot: string
+  scope: ConfirmRestoreScope
+  host?: string
+}
+
+export type ConfirmRestoreAsk = (prompt: string) => Promise<string | undefined> | string | undefined
+
+export interface ConfirmRestoreOptions {
+  signal?: AbortSignal
+  timeoutMs?: number
+}
+
+export interface ConfirmRestoreUnsupportedResult {
+  status: "unsupported"
+  reason: string
+}
+
+export interface ConfirmRestoreBlockedResult {
+  status: "blocked"
+  plan: SnapRestorePlan
+}
+
+export interface ConfirmRestoreTooLargeResult {
+  status: "too_large_to_review"
+  totals: SnapRestoreTotals
+  plan: SnapRestorePlan
+}
+
+export interface ConfirmRestoreChangedResult {
+  status: "changed"
+  backup?: SnapSnapshotDetail
+}
+
+export interface ConfirmRestoreDeclinedResult {
+  status: "declined"
+  backup: SnapSnapshotDetail
+}
+
+export interface ConfirmRestoreConfirmedResult {
+  status: "confirmed"
+  confirmation: RestoreConfirmation
+  backup: SnapSnapshotDetail
+  plan: SnapRestorePlan
+}
+
+export type ConfirmRestoreResult =
+  | ConfirmRestoreUnsupportedResult
+  | ConfirmRestoreBlockedResult
+  | ConfirmRestoreTooLargeResult
+  | ConfirmRestoreChangedResult
+  | ConfirmRestoreDeclinedResult
+  | ConfirmRestoreConfirmedResult
 
 export type SnapRetentionLatest = "commit" | "not_commit" | "missing_object" | "symbolic" | "broken" | "missing"
 
