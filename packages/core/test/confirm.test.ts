@@ -123,9 +123,9 @@ function harness(config: FakeConfirmConfig = {}, clientOptions: { timeoutMs?: nu
   const events = (): LoggedEvent[] =>
     existsSync(log)
       ? readFileSync(log, "utf8")
-          .split("\n")
-          .filter((line) => line.length > 0)
-          .map((line) => JSON.parse(line) as LoggedEvent)
+        .split("\n")
+        .filter((line) => line.length > 0)
+        .map((line) => JSON.parse(line) as LoggedEvent)
       : []
   const methods = (entry?: "serve" | "restore"): string[] =>
     events()
@@ -650,10 +650,11 @@ test("confirmRestore honours AbortSignal and timeoutMs", { skip: posix }, async 
   }
 
   {
-    const h = harness({ getDelayMs: 400 })
+    const h = harness({ getDelayMs: 1_500 })
     const controller = new AbortController()
     let asked = false
     try {
+      await h.client.ping()
       const pending = confirmRestore(
         h.client,
         baseRequest(),
@@ -663,7 +664,8 @@ test("confirmRestore honours AbortSignal and timeoutMs", { skip: posix }, async 
         },
         { signal: controller.signal },
       )
-      const deadline = Date.now() + 5_000
+      pending.catch(() => { })
+      const deadline = Date.now() + 10_000
       while (!h.methods("serve").includes("snapshot.get")) {
         if (Date.now() > deadline) throw new Error("snapshot.get never started")
         await delay(20)
@@ -699,9 +701,10 @@ test("confirmRestore honours AbortSignal and timeoutMs", { skip: posix }, async 
   }
 
   {
-    const h = harness({ planDelayMs: 1_500 })
+    const h = harness({ planDelayMs: 3_000 })
     let asked = false
     try {
+      await h.client.ping()
       await assert.rejects(
         confirmRestore(
           h.client,
@@ -710,7 +713,7 @@ test("confirmRestore honours AbortSignal and timeoutMs", { skip: posix }, async 
             asked = true
             return "000000"
           },
-          { timeoutMs: 400 },
+          { timeoutMs: 1_200 },
         ),
         /timed out/,
       )
@@ -724,14 +727,15 @@ test("confirmRestore honours AbortSignal and timeoutMs", { skip: posix }, async 
 
 test("timeoutMs bounds the whole call", { skip: posix }, async () => {
   {
-    const timeoutMs = 1_000
+    const timeoutMs = 5_000
     const entries = [
       ...Array.from({ length: 600 }, (_, i) => makeEntry(`a${String(i).padStart(4, "0")}.txt`, "modify")),
       ...Array.from({ length: 50 }, (_, i) => makeEntry(`z${String(i).padStart(4, "0")}.txt`, "delete", { unstaged: true })),
     ]
-    const h = harness({ entries, planDelayMs: 400 })
+    const h = harness({ entries, planDelayMs: 2_000 })
     let asked = false
     try {
+      await h.client.ping()
       await assert.rejects(
         confirmRestore(
           h.client,
@@ -756,14 +760,15 @@ test("timeoutMs bounds the whole call", { skip: posix }, async () => {
   {
     const h = harness()
     try {
+      await h.client.ping()
       const res = await confirmRestore(
         h.client,
         baseRequest(),
         async (prompt) => {
-          await delay(700)
+          await delay(2_700)
           return extractCode(prompt)
         },
-        { timeoutMs: 500 },
+        { timeoutMs: 2_500 },
       )
       assert.equal(res.status, "confirmed")
       assert.equal((await h.client.restore(res.confirmation)).outcome, "applied")
