@@ -478,7 +478,7 @@ test("wrong code, empty string, undefined, trailing space, and backup suffix eac
       () => "",
       () => undefined,
       (code) => `${code} `,
-      (code) => code.toUpperCase(),
+      (code) => (code.toUpperCase() === code ? (code[0] === "A" ? "B" : "A") + code.slice(1) : code.toUpperCase()),
       (code) => (code === backupSuffix ? (code === "000000" ? "111111" : "000000") : backupSuffix),
     ]
     for (const answerFor of badAnswers) {
