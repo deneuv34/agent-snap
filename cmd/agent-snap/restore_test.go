@@ -301,7 +301,7 @@ func restoreRefusesBlockedPlanWithNoBackup(t *testing.T) {
 		wantExit(t, child.exit(), 4)
 		child.wantOutput("not applicable")
 		child.wantOutput("no-such-file.txt")
-		child.wantOutput("agent-snap restore-plan " + f.before.ID + " --path no-such-file.txt")
+		child.wantOutput(restorePlanCommand(f.before.ID, []string{"no-such-file.txt"}, f.dir))
 		child.wantNoOutput("Code:")
 		if got := len(f.snapshots(t)); got != beforeSnaps {
 			t.Fatalf("blocked plan created a backup: %d vs %d", got, beforeSnaps)
@@ -320,7 +320,7 @@ func restoreRefusesBlockedPlanWithNoBackup(t *testing.T) {
 		child := driveRestore(t, f.env(), f.before.ID, "--cwd", f.dir, "--all")
 		wantExit(t, child.exit(), 4)
 		child.wantOutput("operation_in_progress")
-		child.wantOutput("agent-snap restore-plan " + f.before.ID)
+		child.wantOutput(restorePlanCommand(f.before.ID, nil, f.dir))
 		child.wantNoOutput("Code:")
 		if got := len(f.snapshots(t)); got != beforeSnaps {
 			t.Fatalf("blocked plan created a backup: %d vs %d", got, beforeSnaps)
