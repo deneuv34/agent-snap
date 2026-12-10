@@ -101,9 +101,9 @@ contents.
 ### The restore entry
 
 `agent-snap serve --restore` is the only entry that dispatches
-`snapshot.restore`. `SnapClient.restore` is the only client method that starts
-it, and nothing in this release makes the confirmation that method needs. No
-CLI command or host tool calls the entry. It reads requests and writes responses as `serve` does, with the
+`snapshot.restore`. `SnapClient.restore` and the support check of
+`confirmRestore` are the only client paths that start it. No CLI command or
+host tool calls the entry. It reads requests and writes responses as `serve` does, with the
 same request key checks and the same 4 MiB line limit, and it dispatches only
 these methods:
 
@@ -389,7 +389,8 @@ Public surface:
 - `SnapOrigin`, `SnapSnapshot`, `SnapSnapshotDetail`, `SnapListResult`, `PingResult`
 - `SnapDiff`, `SnapDiffFile`, `SnapDiffHunk`, `SnapDiffSide`, `SnapDiffPage`, `SnapDiffStatus`, `SnapDiffPatch`
 - `SnapRestorePlan`, `SnapRestorePlanOptions`
-- `SnapClient.restore(confirmation, options?)`, which is not on `SnapLike`, with `RestoreConfirmation` (a type only: the package exports nothing that makes one), `SnapRestoreOptions`, `SnapRestoreResult`, `SnapRestoreResultTotals`, and `SnapRestoreOutcome`
+- `SnapClient.restore(confirmation, options?)`, which is not on `SnapLike`, with `RestoreConfirmation`, `SnapRestoreOptions`, `SnapRestoreResult`, `SnapRestoreResultTotals`, and `SnapRestoreOutcome`
+- `confirmRestore(client, request, ask, options?)`, the only public function that mints a `RestoreConfirmation`, with `ConfirmRestoreRequest`, `ConfirmRestoreScope`, `ConfirmRestoreAllScope`, `ConfirmRestorePathsScope`, `ConfirmRestoreAsk`, `ConfirmRestoreOptions`, `ConfirmRestoreResult`, `ConfirmRestoreUnsupportedResult`, `ConfirmRestoreBlockedResult`, `ConfirmRestoreTooLargeResult`, `ConfirmRestoreChangedResult`, `ConfirmRestoreDeclinedResult`, and `ConfirmRestoreConfirmedResult` (internal mint/spend and support-check helpers are not exported)
 - `SnapRetentionReport`, `SnapRetentionNamespace`, `SnapRetentionStamp`, `SnapRetentionTotals`, `SnapRetentionLatest`
 - `SnapRpcError` (JSON-RPC `code` + `message`)
 - `SnapRestorePlanUnsupportedError` (extends `SnapRpcError`, code `-32601`)
@@ -413,7 +414,18 @@ A per-call `timeoutMs` replaces the default. `close()` starts no teardown of a
 restore whose request was sent. It waits about 6 seconds for that restore to
 settle, and then rejects with an error that names the restore's `cwd` and how
 to stop the write by hand. `restore` needs a binary that accepts
-`serve --restore`, and it refuses on Windows. The exports are additive.
+`serve --restore`, and it refuses on Windows.
+
+`confirmRestore` checks machine and worktree restore support through a
+package-internal `serve --restore` `ping`, plans up to five pages (1,000
+entries), records and verifies the safety backup, prompts with a fresh
+six-lowercase-hex-digit code from `node:crypto`, and mints a single-use
+`RestoreConfirmation` only when the typed answer matches that code. One shared
+`timeoutMs` deadline covers every request up to `ask` and stops before `ask`;
+`AbortSignal` still applies before and after `ask`. It calls load-time copies
+of `SnapClient.prototype.{restorePlan,create,get}` over `#`-private transport
+methods, so non-`SnapClient` values fail with `TypeError` and subclass or
+own-property overrides cannot forge a plan or backup. The exports are additive.
 
 `retentionReport` needs a binary that answers `snapshot.retention_report`.
 Against an older binary, only `retentionReport` and the
