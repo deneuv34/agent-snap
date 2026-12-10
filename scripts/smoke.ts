@@ -1,9 +1,9 @@
 import { execFileSync, spawnSync } from "node:child_process"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { SnapClient, type SnapDiff, type SnapRestorePlan, type SnapRetentionReport, type SnapSnapshot, type SnapSnapshotDetail } from "@agent-snap/core"
+import { SnapClient, type SnapDiff, type SnapRestorePlan, type SnapRestoreResult, type SnapRetentionReport, type SnapSnapshot, type SnapSnapshotDetail } from "@agent-snap/core"
 
 const bin = process.env.AGENT_SNAP_BIN?.trim() ?? "agent-snap"
 
@@ -209,6 +209,28 @@ async function runChecks(dir: string): Promise<void> {
   if (hosted.reason !== "smoke-compiled-host" || !hosted.changed_files?.includes("file.txt")) {
     fail(`compiled host snapshot mismatch: ${JSON.stringify(hosted)}`)
   }
+
+  const noTtyRestore = runStatus(["restore", created.id, "--cwd", dir, "--all"])
+  if (
+    noTtyRestore.status !== 4 ||
+    noTtyRestore.stdout !== "" ||
+    !noTtyRestore.stderr.includes("needs a terminal") ||
+    !noTtyRestore.stderr.includes("Nothing was written.")
+  ) {
+    fail(`CLI restore without a terminal must exit 4: ${JSON.stringify(noTtyRestore)}`)
+  }
+  if (process.platform !== "win32") {
+    const restored = runPtyRestore(dir, created.id)
+    if (restored.outcome !== "applied" || restored.snapshot.id !== created.id || restored.after_tree !== restored.result_tree) {
+      fail(`PTY CLI restore result mismatch: ${JSON.stringify(restored)}`)
+    }
+    const restoredText = readFileSync(join(dir, "file.txt"), "utf8")
+    if (restoredText !== "initial\n") {
+      fail(`PTY CLI restore left file.txt as ${JSON.stringify(restoredText)}, want "initial\\n"`)
+    }
+    if (git(dir, ["rev-parse", "HEAD"]) !== headBefore) fail("HEAD moved after CLI restore")
+    if (git(dir, ["write-tree"]) !== indexBefore) fail("index changed after CLI restore")
+  }
 }
 
 function runCompiledHost(dir: string): SnapSnapshot {
@@ -242,6 +264,78 @@ try {
   } finally {
     rmSync(work, { recursive: true, force: true })
   }
+}
+
+function runPtyRestore(dir: string, snapshotId: string): SnapRestoreResult {
+  const driver = [
+    "import os, pty, re, select, sys, time",
+    "bin_path, snap_id, cwd = sys.argv[1], sys.argv[2], sys.argv[3]",
+    "pid, fd = pty.fork()",
+    "if pid == 0:",
+    '    os.execvp(bin_path, [bin_path, "restore", snap_id, "--cwd", cwd, "--all"])',
+    "buf = bytearray()",
+    "sent = False",
+    "status = None",
+    "deadline = time.monotonic() + 30.0",
+    "try:",
+    "    while time.monotonic() < deadline:",
+    "        r, _, _ = select.select([fd], [], [], 0.1)",
+    "        if fd in r:",
+    "            try:",
+    "                chunk = os.read(fd, 4096)",
+    "            except OSError:",
+    "                break",
+    "            if not chunk:",
+    "                break",
+    "            buf.extend(chunk)",
+    "            if not sent:",
+    '                text = buf.decode("utf-8", errors="replace")',
+    '                if "writes nothing." in text:',
+    '                    m = re.search(r"Code: ([0-9a-f]{6})\\r?\\n", text)',
+    "                    if m:",
+    '                        os.write(fd, (m.group(1) + "\\n").encode("ascii"))',
+    "                        sent = True",
+    "        else:",
+    "            wpid, st = os.waitpid(pid, os.WNOHANG)",
+    "            if wpid == pid:",
+    "                status = st",
+    "                break",
+    "    else:",
+    "        os.kill(pid, 9)",
+    '        sys.stderr.write("timed out waiting for restore\\n")',
+    "        sys.exit(124)",
+    "    while True:",
+    "        try:",
+    "            r, _, _ = select.select([fd], [], [], 0.05)",
+    "            if fd not in r:",
+    "                break",
+    "            chunk = os.read(fd, 4096)",
+    "            if not chunk:",
+    "                break",
+    "            buf.extend(chunk)",
+    "        except OSError:",
+    "            break",
+    "finally:",
+    "    try:",
+    "        os.close(fd)",
+    "    except OSError:",
+    "        pass",
+    "if status is None:",
+    "    _, status = os.waitpid(pid, 0)",
+    "sys.stdout.buffer.write(buf)",
+    "sys.exit(os.waitstatus_to_exitcode(status))",
+  ].join("\n")
+  const proc = spawnSync("python3", ["-c", driver, bin, snapshotId, dir], { encoding: "utf8", timeout: 45_000 })
+  if (proc.error) fail(`PTY restore driver failed to start: ${proc.error.message}`)
+  if (proc.status !== 0) {
+    fail(`PTY CLI restore exited ${proc.status}: stdout=${JSON.stringify(proc.stdout)} stderr=${JSON.stringify(proc.stderr)}`)
+  }
+  const normalized = proc.stdout.replace(/\r\n/g, "\n")
+  const start = normalized.lastIndexOf("\n{\n")
+  if (start < 0) fail(`PTY CLI restore printed no JSON result: ${JSON.stringify(normalized)}`)
+  const end = normalized.indexOf("\n}\n", start)
+  if (end < 0) fail(`PTY CLI restore printed an incomplete JSON result: ${JSON.stringify(normalized)}`)
+  return JSON.parse(normalized.slice(start + 1, end + 2)) as SnapRestoreResult
 }
 
 main().catch((err: unknown) => fail(err instanceof Error ? err.message : String(err)))

@@ -27,6 +27,7 @@ Executable name: `agent-snap`.
 | `get <id> [--cwd <dir>]` | Print the snapshot detail object. A missing snapshot fails with `snapshot not found: <id>`. |
 | `diff <from> <to> [--cwd <dir>] [--offset <n>] [--max-patch-bytes <n>]` | Print one page of the diff result object. `--offset` is 0 through 2147483647 and `--max-patch-bytes` is 1024 through 1048576. |
 | `restore-plan <id> [--cwd <dir>] [--path <path>]... [--offset <n>] [--current-tree <oid>]` | Print one page of the restore plan object. `--path` may repeat, and with none the plan covers the whole tree. `--offset` is 0 through 2147483647 and needs `--current-tree` when above 0. `--current-tree` is a lowercase object ID. It exits `0` when it prints a plan, including one that is not applicable. A missing snapshot fails with `snapshot not found: <id>`, and a `--current-tree` the working tree no longer captures to fails with `working tree changed since the plan`. Both exit `1`. It writes nothing. |
+| `restore <id> [--cwd <dir>] (--all \| --path <path>...)` | Apply one snapshot to the working tree in the same process (never starts `serve --restore`) after a person types a fresh 6-hex-digit code from `crypto/rand` printed on the controlling terminal, and print the restore result object to stdout. Requires `--all` or at least one `--path`, refuses both together, and has no `--yes`. Exits `0` (`applied` or `already_applied`), `1` (error before any write), `3` (`stopped` or `unknown`), or `4` (refused, nothing written); any other status means the outcome is unknown. Refuses on Windows and on Git older than 2.30. |
 | `retention-report [--cwd <dir>] [--offset <n>]` | Print one page of the retention report object, at most 100 namespaces. `--offset` is 0 through 2147483647. It exits `0` when it prints a report and `1` on any error. It writes nothing. |
 | `drop <namespace> --digest <hex> [--cwd <dir>]` | Delete every ref of one snapshot namespace after a person types the code that the prompt prints on the controlling terminal, and print the drop result object. `<namespace>` is 16 and `--digest` 64 lowercase hex digits, both from a retention report. It has no option that confirms for the person. It exits `0` when the namespace was dropped, `4` when nothing was deleted, `3` when refs may be gone, and `1` on a failure before Git starts. It refuses on Windows and on Git older than 2.30. |
 | `ping` | Print `{"status":"ok","version":"<version>"}`. |
@@ -35,8 +36,8 @@ Executable name: `agent-snap`.
 | `serve --restore` | One-shot JSONL server that dispatches only `ping` and `snapshot.restore`. Accepted only as that exact argument list. Any other list after `serve` fails with status `1` before the binary reads input. Exits `0` after one answered `snapshot.restore`, or at the end of input. See [The restore entry](#the-restore-entry). |
 
 Missing `--cwd` defaults to the process working directory. CLI failures print
-`agent-snap: <error>` on stderr and exit `1`, except that `drop` exits by the
-codes in the table above. They are not JSON-RPC errors.
+`agent-snap: <error>` on stderr and exit `1`, except that `restore` and `drop`
+exit by the codes in the table above. They are not JSON-RPC errors.
 
 ## JSONL protocol
 
@@ -102,8 +103,9 @@ contents.
 
 `agent-snap serve --restore` is the only entry that dispatches
 `snapshot.restore`. `SnapClient.restore` and the support check of
-`confirmRestore` are the only client paths that start it. No CLI command or
-host tool calls the entry. It reads requests and writes responses as `serve` does, with the
+`confirmRestore` are the only client paths that start it. No host tool calls
+the entry, and the CLI `restore` command runs in its own process without
+`serve --restore`. It reads requests and writes responses as `serve` does, with the
 same request key checks and the same 4 MiB line limit, and it dispatches only
 these methods:
 
@@ -214,6 +216,23 @@ The new `SnapRestorePlanUnsupportedError` export is additive, and
 `instanceof SnapRpcError` still matches. `SnapLike` gains a required
 `restorePlan` method, so an outside implementation must add it. `-32002`
 reaches callers as a plain `SnapRpcError`.
+
+### Restore result object
+
+Returned by `snapshot.restore` and printed by the CLI `restore` command to
+standard output. FR-16 and section 8.6 of [`BLINK_SPEC.md`](BLINK_SPEC.md)
+define every field and rule.
+
+| Field | Type | When present |
+| --- | --- | --- |
+| `outcome` | `applied`, `already_applied`, `stopped`, or `unknown` | always |
+| `snapshot`, `backup` | `{id, commit, tree}` | always |
+| `paths` | string array (1 to 100 entries) | when path-scoped; absent for `--all` |
+| `current_tree`, `result_tree` | string (40 or 64 lowercase hex digits) | always |
+| `after_tree` | string (40 or 64 lowercase hex digits) | unless the post-write capture failed (`unknown`) |
+| `error` | string, Git's status line and first 4096 bytes of stderr | when Git did not exit `0` |
+| `totals` | `{planned, at_target, at_current, at_neither, unplanned}` | always |
+| `at_target`, `at_current`, `at_neither`, `unplanned` | string arrays (first 100 each) | always (may be empty) |
 
 ### Retention report object
 
