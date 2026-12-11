@@ -772,8 +772,11 @@ try {
             Assert-Sha256Match -AssetName $agyZipAsset -FilePath $zipPath -SumsPath $sumsPath
 
             $extractDir = Join-Path $workDir 'agy-extract'
-            New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
-            Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
+            if (Test-Path -LiteralPath $extractDir) {
+                Remove-Item -LiteralPath $extractDir -Recurse -Force
+            }
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $extractDir)
 
             $agySrc = $null
             if (Test-Path -LiteralPath (Join-Path $extractDir 'plugin.json') -PathType Leaf) {

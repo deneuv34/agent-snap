@@ -521,32 +521,6 @@ test(
 const pwshProbe = spawnSync("pwsh", ["--version"], { encoding: "utf8" })
 const pwshSkip = pwshProbe.error === undefined && pwshProbe.status === 0 ? false : "pwsh not found"
 
-test(
-  "extractZipWithPowerShell extracts archive into paths containing spaces and single quotes",
-  { skip: pwshSkip },
-  () => {
-    const workDir = mkdtempSync(join(tmpdir(), "agy-pwsh-extract-"))
-    try {
-      const zipDir = join(workDir, "zip 'src'")
-      const destDir = join(workDir, "pwsh 'dir'")
-      mkdirSync(zipDir, { recursive: true })
-      const zipPath = join(zipDir, "bundle '1'.zip")
-      const payload = Buffer.from("pwsh-extract-ok\n", "utf8")
-      writeFileSync(
-        zipPath,
-        createDeterministicZip([{ path: "sub dir/hello.txt", data: payload }]),
-      )
-
-      extractZipWithPowerShell(zipPath, destDir, "pwsh")
-
-      assert.deepEqual(collectRelativeFiles(destDir), ["sub dir/hello.txt"])
-      assert.deepEqual(readFileSync(join(destDir, "sub dir", "hello.txt")), payload)
-    } finally {
-      rmSync(workDir, { recursive: true, force: true })
-    }
-  },
-)
-
 const winPowershellProbe =
   process.platform === "win32"
     ? spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"], {
@@ -560,12 +534,40 @@ const winPowershellSkip =
       ? false
       : "powershell.exe not found"
 
-for (const target of [
+const psShellTargets = [
   { name: "pwsh", shell: "pwsh", skip: pwshSkip },
   { name: "Windows powershell.exe", shell: undefined, skip: winPowershellSkip },
-]) {
+]
+
+for (const target of psShellTargets) {
   test(
-    `extractZipWithPowerShell fails closed on ${target.name} when Expand-Archive is given a missing zip path`,
+    `extractZipWithPowerShell extracts archive on ${target.name} into paths containing spaces and single quotes`,
+    { skip: target.skip },
+    () => {
+      const workDir = mkdtempSync(join(tmpdir(), "agy-pwsh-extract-"))
+      try {
+        const zipDir = join(workDir, "zip 'src'")
+        const destDir = join(workDir, "pwsh 'dir'")
+        mkdirSync(zipDir, { recursive: true })
+        const zipPath = join(zipDir, "bundle '1'.zip")
+        const payload = Buffer.from("pwsh-extract-ok\n", "utf8")
+        writeFileSync(
+          zipPath,
+          createDeterministicZip([{ path: "sub dir/hello.txt", data: payload }]),
+        )
+
+        extractZipWithPowerShell(zipPath, destDir, target.shell)
+
+        assert.deepEqual(collectRelativeFiles(destDir), ["sub dir/hello.txt"])
+        assert.deepEqual(readFileSync(join(destDir, "sub dir", "hello.txt")), payload)
+      } finally {
+        rmSync(workDir, { recursive: true, force: true })
+      }
+    },
+  )
+
+  test(
+    `extractZipWithPowerShell fails closed on ${target.name} when given a missing zip path`,
     { skip: target.skip },
     () => {
       const workDir = mkdtempSync(join(tmpdir(), "agy-ps-missing-"))
@@ -574,7 +576,7 @@ for (const target of [
         const destDir = join(workDir, "dest")
         assert.throws(
           () => extractZipWithPowerShell(missingZip, destDir, target.shell),
-          /Expand-Archive failed for .*missing\.zip/,
+          /PowerShell ZipFile failed for .*missing\.zip/,
         )
       } finally {
         rmSync(workDir, { recursive: true, force: true })
@@ -606,7 +608,7 @@ test(
         () => extractZipWithPowerShell(zipPath, destDir, stderrZeroShell),
         (err: unknown) => {
           assert.ok(err instanceof Error)
-          assert.match(err.message, /Expand-Archive failed for .*fake\.zip: exit status 0/)
+          assert.match(err.message, /PowerShell ZipFile failed for .*fake\.zip: exit status 0/)
           assert.match(err.message, /stderr: non-terminating error/)
           assert.match(err.message, /stdout: stdout detail/)
           return true
@@ -622,7 +624,7 @@ test(
         () => extractZipWithPowerShell(zipPath, destDir, nonZeroStdoutShell),
         (err: unknown) => {
           assert.ok(err instanceof Error)
-          assert.match(err.message, /Expand-Archive failed for .*fake\.zip: exit status 2/)
+          assert.match(err.message, /PowerShell ZipFile failed for .*fake\.zip: exit status 2/)
           assert.match(err.message, /stdout: stdout only failure/)
           assert.doesNotMatch(err.message, /stderr:/)
           return true

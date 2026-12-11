@@ -222,25 +222,31 @@ function formatExtractFailure(
 
 export function extractZipWithPowerShell(zipPath: string, destDir: string, shell = "powershell.exe"): void {
   mkdirSync(destDir, { recursive: true })
+  const psScript = [
+    "$ErrorActionPreference = 'Stop'",
+    "$ProgressPreference = 'SilentlyContinue'",
+    "Add-Type -AssemblyName System.IO.Compression.FileSystem",
+    "$sep = [System.IO.Path]::DirectorySeparatorChar",
+    "$destFull = [System.IO.Path]::GetFullPath($env:AGENT_SNAP_ZIP_DEST)",
+    "$destPrefix = if ($destFull.EndsWith([string]$sep) -or $destFull.EndsWith('/')) { $destFull } else { $destFull + $sep }",
+    "$cmp = if ([string]$sep -eq '\\') { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }",
+    "$zip = [System.IO.Compression.ZipFile]::OpenRead($env:AGENT_SNAP_ZIP_PATH)",
+    "try { foreach ($entry in $zip.Entries) { $raw = $entry.FullName; if ([string]::IsNullOrEmpty($raw)) { throw 'Unsafe empty zip entry path' }; $rel = $raw.Replace('/', [string]$sep).Replace('\\', [string]$sep); if ([System.IO.Path]::IsPathRooted($raw) -or [System.IO.Path]::IsPathRooted($rel) -or $raw -match '^[A-Za-z]:') { throw ('Unsafe zip entry path: ' + $raw) }; $target = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($destFull, $rel)); if (-not $target.StartsWith($destPrefix, $cmp)) { throw ('Unsafe zip entry path: ' + $raw) }; if ($raw.EndsWith('/') -or $raw.EndsWith('\\')) { [void][System.IO.Directory]::CreateDirectory($target) } else { $parent = [System.IO.Path]::GetDirectoryName($target); if (-not [string]::IsNullOrEmpty($parent)) { [void][System.IO.Directory]::CreateDirectory($parent) }; [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $true) } } } finally { if ($null -ne $zip) { $zip.Dispose() } }",
+  ].join("; ")
   const res = spawnSync(
     shell,
-    [
-      "-NoProfile",
-      "-NonInteractive",
-      "-Command",
-      "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; Expand-Archive -LiteralPath $env:AGENT_SNAP_ZIP_PATH -DestinationPath $env:AGENT_SNAP_ZIP_DEST -Force",
-    ],
+    ["-NoProfile", "-NonInteractive", "-Command", psScript],
     {
       encoding: "utf8",
       env: {
         ...process.env,
-        AGENT_SNAP_ZIP_PATH: zipPath,
-        AGENT_SNAP_ZIP_DEST: destDir,
+        AGENT_SNAP_ZIP_PATH: resolve(zipPath),
+        AGENT_SNAP_ZIP_DEST: resolve(destDir),
       },
     },
   )
   if (res.error || res.status !== 0 || (res.stderr?.trim() ?? "") !== "") {
-    throw new Error(formatExtractFailure("Expand-Archive", zipPath, res))
+    throw new Error(formatExtractFailure("PowerShell ZipFile", zipPath, res))
   }
 }
 
