@@ -126,7 +126,7 @@ test("packageRelease builds deterministic zip, marketplace.json, and SHA256SUMS,
   const binDir = join(workDir, "bins")
   const outDirA = join(workDir, "out-a")
   const outDirB = join(workDir, "out-b")
-  const extractDir = join(workDir, "extracted")
+  const extractDir = join(workDir, "extracted dir")
   mkdirSync(binDir, { recursive: true })
 
   try {
