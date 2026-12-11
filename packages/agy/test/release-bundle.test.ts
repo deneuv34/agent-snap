@@ -11,7 +11,9 @@ import { fileURLToPath } from "node:url"
 import {
   buildAgyZip,
   buildAntigravityMarketplace,
+  createDeterministicZip,
   extractZip,
+  extractZipWithPowerShell,
   packageRelease,
   readVersionSources,
   verifyVersions,
@@ -510,6 +512,35 @@ test(
           [["session-start", "session-start", "agy"]],
         )
       }
+    } finally {
+      rmSync(workDir, { recursive: true, force: true })
+    }
+  },
+)
+
+const pwshProbe = spawnSync("pwsh", ["--version"], { encoding: "utf8" })
+const pwshSkip = pwshProbe.error === undefined && pwshProbe.status === 0 ? false : "pwsh not found"
+
+test(
+  "extractZipWithPowerShell extracts archive into paths containing spaces and single quotes",
+  { skip: pwshSkip },
+  () => {
+    const workDir = mkdtempSync(join(tmpdir(), "agy-pwsh-extract-"))
+    try {
+      const zipDir = join(workDir, "zip 'src'")
+      const destDir = join(workDir, "pwsh 'dir'")
+      mkdirSync(zipDir, { recursive: true })
+      const zipPath = join(zipDir, "bundle '1'.zip")
+      const payload = Buffer.from("pwsh-extract-ok\n", "utf8")
+      writeFileSync(
+        zipPath,
+        createDeterministicZip([{ path: "sub dir/hello.txt", data: payload }]),
+      )
+
+      extractZipWithPowerShell(zipPath, destDir, "pwsh")
+
+      assert.deepEqual(collectRelativeFiles(destDir), ["sub dir/hello.txt"])
+      assert.deepEqual(readFileSync(join(destDir, "sub dir", "hello.txt")), payload)
     } finally {
       rmSync(workDir, { recursive: true, force: true })
     }

@@ -120,9 +120,7 @@ jobs:
             "darwin arm64" \
             "windows amd64" \
             "windows arm64"; do
-            set -- $target
-            GOOS_VAL="$1"
-            GOARCH_VAL="$2"
+            IFS=' ' read -r GOOS_VAL GOARCH_VAL <<< "$target"
             EXT=""
             if [ "$GOOS_VAL" = "windows" ]; then
               EXT=".exe"
@@ -184,12 +182,16 @@ jobs:
           fi
 
       - name: Publish npm packages
-        if: ${{ secrets.NPM_TOKEN != '' && (github.event_name == 'push' || (inputs.version != '' && inputs.publish_npm)) }}
+        if: ${{ github.event_name == 'push' || (inputs.version != '' && inputs.publish_npm) }}
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
+          if [ -z "${NPM_TOKEN:-}" ]; then
+            echo "NPM_TOKEN is not configured; skipping npm publish."
+            exit 0
+          fi
           NPMRC_FILE="$(mktemp)"
           TARBALL_DIR="$(mktemp -d)"
           trap 'rm -rf "$NPMRC_FILE" "$TARBALL_DIR"' EXIT

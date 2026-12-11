@@ -212,19 +212,36 @@ function formatExtractFailure(tool: string, zipPath: string, res: { error?: Erro
   return `${tool} failed for ${zipPath}: ${detail}`
 }
 
-export function extractZip(zipPath: string, destDir: string): void {
+export function extractZipWithPowerShell(zipPath: string, destDir: string, shell = "powershell.exe"): void {
   mkdirSync(destDir, { recursive: true })
+  const res = spawnSync(
+    shell,
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "Expand-Archive -LiteralPath $env:AGENT_SNAP_ZIP_PATH -DestinationPath $env:AGENT_SNAP_ZIP_DEST -Force",
+    ],
+    {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        AGENT_SNAP_ZIP_PATH: zipPath,
+        AGENT_SNAP_ZIP_DEST: destDir,
+      },
+    },
+  )
+  if (res.error || res.status !== 0) {
+    throw new Error(formatExtractFailure("Expand-Archive", zipPath, res))
+  }
+}
+
+export function extractZip(zipPath: string, destDir: string): void {
   if (process.platform === "win32") {
-    const res = spawnSync(
-      "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-Command", "Expand-Archive -LiteralPath $args[0] -DestinationPath $args[1] -Force", zipPath, destDir],
-      { encoding: "utf8" },
-    )
-    if (res.error || res.status !== 0) {
-      throw new Error(formatExtractFailure("Expand-Archive", zipPath, res))
-    }
+    extractZipWithPowerShell(zipPath, destDir)
     return
   }
+  mkdirSync(destDir, { recursive: true })
   const unzipRes = spawnSync("unzip", ["-q", zipPath, "-d", destDir], { encoding: "utf8" })
   if (unzipRes.error && (unzipRes.error as NodeJS.ErrnoException).code === "ENOENT") {
     const pyRes = spawnSync("python3", ["-m", "zipfile", "-e", zipPath, destDir], { encoding: "utf8" })
