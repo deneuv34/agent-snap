@@ -1,0 +1,19 @@
+{
+  "name": "agent-snap",
+  "owner": {
+    "name": "deneuv34"
+  },
+  "description": "Blink: zero-impact Git working-tree snapshots for AI agent sessions.",
+  "plugins": [
+    {
+      "name": "agent-snap",
+      "version": "0.1.0",
+      "description": "Blink: zero-impact Git working-tree snapshots for Antigravity sessions. A baseline at session start, a checkpoint after every turn, read-only snapshot tools, and workflow skills.",
+      "source": {
+        "source": "url",
+        "url": "https://github.com/deneuv34/agent-snap/releases/download/v0.1.0/agent-snap-agy_0.1.0.zip",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    }
+  ]
+}
