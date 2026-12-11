@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { createServer as createHttpServer } from "node:http"
 import { createServer as createHttpsServer } from "node:https"
 import { homedir, tmpdir } from "node:os"
@@ -541,6 +541,93 @@ test(
 
       assert.deepEqual(collectRelativeFiles(destDir), ["sub dir/hello.txt"])
       assert.deepEqual(readFileSync(join(destDir, "sub dir", "hello.txt")), payload)
+    } finally {
+      rmSync(workDir, { recursive: true, force: true })
+    }
+  },
+)
+
+const winPowershellProbe =
+  process.platform === "win32"
+    ? spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.ToString()"], {
+        encoding: "utf8",
+      })
+    : undefined
+const winPowershellSkip =
+  process.platform !== "win32"
+    ? "powershell.exe is Windows-only"
+    : winPowershellProbe?.error === undefined && winPowershellProbe?.status === 0
+      ? false
+      : "powershell.exe not found"
+
+for (const target of [
+  { name: "pwsh", shell: "pwsh", skip: pwshSkip },
+  { name: "Windows powershell.exe", shell: undefined, skip: winPowershellSkip },
+]) {
+  test(
+    `extractZipWithPowerShell fails closed on ${target.name} when Expand-Archive is given a missing zip path`,
+    { skip: target.skip },
+    () => {
+      const workDir = mkdtempSync(join(tmpdir(), "agy-ps-missing-"))
+      try {
+        const missingZip = join(workDir, "missing.zip")
+        const destDir = join(workDir, "dest")
+        assert.throws(
+          () => extractZipWithPowerShell(missingZip, destDir, target.shell),
+          /Expand-Archive failed for .*missing\.zip/,
+        )
+      } finally {
+        rmSync(workDir, { recursive: true, force: true })
+      }
+    },
+  )
+}
+
+test(
+  "extractZipWithPowerShell fails closed on status 0 with stderr and reports stdout and stderr",
+  { skip: process.platform === "win32" ? "POSIX shell script test" : false },
+  () => {
+    const workDir = mkdtempSync(join(tmpdir(), "agy-ps-fail-closed-"))
+    const writeShell = (name: string, script: string): string => {
+      const path = join(workDir, name)
+      writeFileSync(path, `#!/bin/sh\n${script}\n`)
+      chmodSync(path, 0o755)
+      return path
+    }
+    try {
+      const zipPath = join(workDir, "fake.zip")
+      const destDir = join(workDir, "dest")
+      const stderrZeroShell = writeShell(
+        "stderr-exit-0.sh",
+        "echo 'stdout detail'\necho 'non-terminating error' >&2\nexit 0",
+      )
+
+      assert.throws(
+        () => extractZipWithPowerShell(zipPath, destDir, stderrZeroShell),
+        (err: unknown) => {
+          assert.ok(err instanceof Error)
+          assert.match(err.message, /Expand-Archive failed for .*fake\.zip: exit status 0/)
+          assert.match(err.message, /stderr: non-terminating error/)
+          assert.match(err.message, /stdout: stdout detail/)
+          return true
+        },
+      )
+
+      const nonZeroStdoutShell = writeShell(
+        "stdout-exit-2.sh",
+        "echo 'stdout only failure'\nexit 2",
+      )
+
+      assert.throws(
+        () => extractZipWithPowerShell(zipPath, destDir, nonZeroStdoutShell),
+        (err: unknown) => {
+          assert.ok(err instanceof Error)
+          assert.match(err.message, /Expand-Archive failed for .*fake\.zip: exit status 2/)
+          assert.match(err.message, /stdout: stdout only failure/)
+          assert.doesNotMatch(err.message, /stderr:/)
+          return true
+        },
+      )
     } finally {
       rmSync(workDir, { recursive: true, force: true })
     }

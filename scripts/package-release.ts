@@ -207,9 +207,17 @@ export function createDeterministicZip(entries: ZipEntryInput[]): Buffer {
   return Buffer.concat([...localChunks, ...centralChunks, eocd])
 }
 
-function formatExtractFailure(tool: string, zipPath: string, res: { error?: Error; status: number | null; stderr?: string }): string {
-  const detail = res.error ? res.error.message : (res.stderr?.trim() || `exit status ${res.status}`)
-  return `${tool} failed for ${zipPath}: ${detail}`
+function formatExtractFailure(
+  tool: string,
+  zipPath: string,
+  res: { error?: Error; status: number | null; stdout?: string; stderr?: string },
+): string {
+  const parts = [res.error ? res.error.message : `exit status ${res.status}`]
+  const stderr = res.stderr?.trim() ?? ""
+  const stdout = res.stdout?.trim() ?? ""
+  if (stderr !== "") parts.push(`stderr: ${stderr}`)
+  if (stdout !== "") parts.push(`stdout: ${stdout}`)
+  return `${tool} failed for ${zipPath}: ${parts.join("; ")}`
 }
 
 export function extractZipWithPowerShell(zipPath: string, destDir: string, shell = "powershell.exe"): void {
@@ -220,7 +228,7 @@ export function extractZipWithPowerShell(zipPath: string, destDir: string, shell
       "-NoProfile",
       "-NonInteractive",
       "-Command",
-      "Expand-Archive -LiteralPath $env:AGENT_SNAP_ZIP_PATH -DestinationPath $env:AGENT_SNAP_ZIP_DEST -Force",
+      "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; Expand-Archive -LiteralPath $env:AGENT_SNAP_ZIP_PATH -DestinationPath $env:AGENT_SNAP_ZIP_DEST -Force",
     ],
     {
       encoding: "utf8",
@@ -231,7 +239,7 @@ export function extractZipWithPowerShell(zipPath: string, destDir: string, shell
       },
     },
   )
-  if (res.error || res.status !== 0) {
+  if (res.error || res.status !== 0 || (res.stderr?.trim() ?? "") !== "") {
     throw new Error(formatExtractFailure("Expand-Archive", zipPath, res))
   }
 }
