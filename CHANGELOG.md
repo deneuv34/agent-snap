@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Native installation and updating across Antigravity (`agy` CLI, Antigravity
+  IDE, and Antigravity App) and all other supported harnesses (`claude-code`,
+  `opencode`, `pi`). `scripts/install.sh` (Linux and macOS) and
+  `scripts/install.ps1` (Windows) download and verify the `agent-snap` Go
+  binary and `agent-snap-agy_<version>.zip` against `SHA256SUMS`, replace
+  installed files atomically, and idempotently install or update detected or
+  selected harnesses across global and project scopes. `@agent-snap/agy`
+  declares `displayName`, `assets/logo.svg`, and `suggestedPrompts` in
+  `packages/agy/plugin.json` alongside `.antigravity-plugin/marketplace.json`
+  at the repository root. `scripts/package-release.ts` checks version alignment
+  across all 12 repository sources and generates deterministic
+  `agent-snap-agy_<version>.zip`, `marketplace.json`, and `SHA256SUMS` release
+  assets, and `.github/workflows/release.yml` verifies, packages, and publishes
+  GitHub Releases and `@agent-snap/*` npm packages.
+
 - Pi adds the confirmed `/agent-snap-restore <id> --all` and
   `/agent-snap-restore <id> <path>...` command and updates
   `agent_snap_restore_plan`'s last line (FR-16). The command lives in

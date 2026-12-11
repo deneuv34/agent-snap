@@ -1,6 +1,6 @@
 # @agent-snap/agy
 
-Blink plugin for Antigravity CLI (`agy`). It requires Node 22.19 or later on `PATH`. The plugin is named `agent-snap`, matching the executable.
+Blink plugin for Antigravity (`agy` CLI, Antigravity IDE, and Antigravity App). It requires Node 22.19 or later on `PATH`. Antigravity IDE and the Antigravity App often launch with a minimal non-interactive or GUI `PATH`, so keep `node` 22.19 or later on your default system `PATH` (`/usr/local/bin`, `/opt/homebrew/bin`, `/usr/bin`, or Windows Machine/User `PATH`). The plugin is named `agent-snap`, matching the executable.
 
 ## Capabilities
 
@@ -11,13 +11,28 @@ Blink plugin for Antigravity CLI (`agy`). It requires Node 22.19 or later on `PA
 - Queries `roots/list` after `notifications/initialized` (and refreshes on `notifications/roots/list_changed`) when the client advertises `capabilities.roots`. The first `file://` root URI becomes the default `cwd`, falling back to the server working directory when no root is available.
 - Quotes repository paths, reasons, and origin values in tool text with double quotes and C escapes when they hold control characters, double quotes, or backslashes, so a file name cannot forge a line.
 - Records host `agy` and source `session-start`, `agent-stop`, or `tool` on each snapshot. No session identifier is stored.
-- Ships three Agent Skills under `skills/`: `agent-snap`, `agent-snap-review`, and `agent-snap-restore-plan`.
+- Ships `plugin.json` metadata (`displayName`, `assets/logo.svg`, and `suggestedPrompts`) and three Agent Skills under `skills/`: `agent-snap`, `agent-snap-review`, and `agent-snap-restore-plan`.
+- Registers `agent-snap` in `.antigravity-plugin/marketplace.json` at the repository root, pointing at `agent-snap-agy_<version>.zip`.
 
 No MCP tool or hook restores working-tree files or deletes snapshot refs.
 
-## Install
+## Install and update
 
-Build the repository and install the plugin into Antigravity CLI from a local checkout:
+Install or update the `agent-snap` binary and the verified `agent-snap-agy_<version>.zip` archive from the repository root:
+
+```sh
+sh scripts/install.sh --harness antigravity
+```
+
+On Windows (PowerShell):
+
+```powershell
+.\scripts\install.ps1 -Harness antigravity
+```
+
+The installer verifies `agent-snap-agy_<version>.zip` and the `agent-snap` binary against `SHA256SUMS`. At `--scope global`, it installs or updates via `agy plugin install` when `agy` is available, or atomically replaces `~/.gemini/config/plugins/agent-snap` (`%USERPROFILE%\.gemini\config\plugins\agent-snap` on Windows) otherwise. At `--scope project`, it installs or updates `.agents/plugins/agent-snap`.
+
+For local development from a checkout:
 
 ```sh
 bun install && bun run build

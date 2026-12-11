@@ -1,7 +1,8 @@
 import { execFileSync, spawnSync } from "node:child_process"
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
+import { extractZip, packageRelease, verifyVersions } from "./package-release.js"
 
 const bin = process.env.AGENT_SNAP_BIN?.trim()
 
@@ -109,10 +110,91 @@ function checkDocumentedNames(root: string, packed: Array<{ name: string; file: 
   console.log(`pack-check: documented names OK (${packagesSeen} package and ${commandsSeen} command mentions)`)
 }
 
+function verifyMarketplaceManifests(root: string): void {
+  for (const rel of [join(".antigravity-plugin", "marketplace.json"), join(".claude-plugin", "marketplace.json")]) {
+    const full = join(root, rel)
+    if (!existsSync(full)) fail(`missing marketplace manifest: ${rel}`)
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(readFileSync(full, "utf8"))
+    } catch (err) {
+      fail(`${rel} is not valid JSON: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      fail(`${rel} must be a JSON object`)
+    }
+    const obj = parsed as { name?: unknown; plugins?: unknown }
+    if (obj.name !== "agent-snap") {
+      fail(`${rel} must have name === "agent-snap", got ${JSON.stringify(obj.name)}`)
+    }
+    const hasAgentSnap =
+      Array.isArray(obj.plugins) &&
+      obj.plugins.some(
+        (entry) =>
+          entry === "agent-snap" ||
+          (typeof entry === "object" && entry !== null && !Array.isArray(entry) && (entry as { name?: unknown }).name === "agent-snap"),
+      )
+    if (!hasAgentSnap) {
+      fail(`${rel} plugins array must contain "agent-snap"`)
+    }
+  }
+}
+
+function verifyAgyBundle(bundleRoot: string, binPath: string, label: string): void {
+  const pkg = JSON.parse(readFileSync(join(bundleRoot, "package.json"), "utf8")) as { dependencies?: object }
+  if (pkg.dependencies !== undefined) fail(`${label} declares runtime dependencies: ${JSON.stringify(pkg.dependencies)}`)
+  for (const file of ["hooks.json", "mcp_config.json"]) {
+    if (!readFileSync(join(bundleRoot, file), "utf8").includes("./dist/main.js")) {
+      fail(`${label} ${file} does not run ./dist/main.js`)
+    }
+  }
+  const repo = mkdtempSync(join(tmpdir(), "pack-check-agy-repo-"))
+  try {
+    const agyGit = (args: string[]) => run("git", ["-c", "user.name=Pack Check", "-c", "user.email=t@e.c", ...args], repo)
+    agyGit(["init", "-b", "main"])
+    writeFileSync(join(repo, "file.txt"), "initial\n")
+    agyGit(["add", "file.txt"])
+    agyGit(["commit", "-m", "initial"])
+    const hookRes = spawnSync("node", [join(bundleRoot, "dist", "main.js"), "hook"], {
+      cwd: bundleRoot,
+      encoding: "utf8",
+      input: JSON.stringify({ conversationId: "pack-check", hookEventName: "SessionStart", cwd: repo, workspacePaths: [repo] }),
+      env: { ...process.env, AGENT_SNAP_BIN: binPath },
+    })
+    if (hookRes.status !== 0 || hookRes.stdout !== "{}\n" || !hookRes.stderr.includes("session-start snapshot")) {
+      fail(`${label} hook did not snapshot: status=${hookRes.status} stdout=${hookRes.stdout} stderr=${hookRes.stderr}`)
+    }
+    const listOut = JSON.parse(run(binPath, ["list", "--cwd", repo])) as {
+      snapshots: Array<{ reason: string; source?: string; host?: string }>
+    }
+    if (JSON.stringify(listOut.snapshots.map(({ reason, source, host }) => [reason, source, host])) !== JSON.stringify([["session-start", "session-start", "agy"]])) {
+      fail(`${label} hook left unexpected snapshots: ${JSON.stringify(listOut)}`)
+    }
+  } finally {
+    rmSync(repo, { recursive: true, force: true })
+  }
+}
+
 function main(): void {
   if (!bin) fail("AGENT_SNAP_BIN must point at the built agent-snap binary")
 
   const root = process.cwd()
+  verifyMarketplaceManifests(root)
+
+  const versionReport = verifyVersions(root)
+  if (versionReport.version === "" || versionReport.mismatches.length > 0) {
+    const detail = versionReport.mismatches.map((m) => `  ${m.file}: ${m.actual} (expected ${versionReport.version || "<non-empty>"})`).join("\n")
+    fail(`version alignment failed:\n${detail}`)
+  }
+
+  const installSh = join(root, "scripts", "install.sh")
+  const installPs1 = join(root, "scripts", "install.ps1")
+  if (!existsSync(installSh)) fail("missing scripts/install.sh")
+  if (!existsSync(installPs1)) fail("missing scripts/install.ps1")
+  if (process.platform !== "win32") {
+    run("sh", ["-n", installSh], root)
+  }
+
   const work = mkdtempSync(join(tmpdir(), "agent-snap-pack-"))
   try {
     // 1. Pack each workspace.
@@ -164,7 +246,7 @@ function main(): void {
         if (listing.includes("package/src/")) fail(`claude-code tarball ships sources:\n${listing}`)
       }
       if (workspace === "@agent-snap/agy") {
-        for (const file of ["plugin.json", "hooks.json", "mcp_config.json", "dist/main.js", ...expectedSkills]) {
+        for (const file of ["plugin.json", "hooks.json", "mcp_config.json", "assets/logo.svg", "dist/main.js", ...expectedSkills]) {
           if (!listing.includes(`package/${file}`)) fail(`agy tarball missing ${file}`)
         }
         if (listing.includes("package/src/")) fail(`agy tarball ships sources:\n${listing}`)
@@ -213,31 +295,36 @@ function main(): void {
     mkdirSync(agyParent)
     run("tar", ["-xzf", agyTarball, "-C", agyParent])
     const agyRoot = join(agyParent, "package")
-    const agyPkg = JSON.parse(readFileSync(join(agyRoot, "package.json"), "utf8")) as { dependencies?: object }
-    if (agyPkg.dependencies !== undefined) fail(`agy plugin declares runtime dependencies: ${JSON.stringify(agyPkg.dependencies)}`)
-    for (const file of ["hooks.json", "mcp_config.json"]) {
-      if (!readFileSync(join(agyRoot, file), "utf8").includes("./dist/main.js")) fail(`agy ${file} does not run ./dist/main.js`)
-    }
-    const agyRepo = mkdtempSync(join(tmpdir(), "pack-check-agy-repo-"))
-    const agyGit = (args: string[]) => run("git", ["-c", "user.name=Pack Check", "-c", "user.email=t@e.c", ...args], agyRepo)
-    agyGit(["init", "-b", "main"])
-    writeFileSync(join(agyRepo, "file.txt"), "initial\n")
-    agyGit(["add", "file.txt"])
-    agyGit(["commit", "-m", "initial"])
-    const agyHook = spawnSync("node", [join(agyRoot, "dist", "main.js"), "hook"], {
-      cwd: agyRoot,
-      encoding: "utf8",
-      input: JSON.stringify({ conversationId: "pack-check", hookEventName: "SessionStart", cwd: agyRepo, workspacePaths: [agyRepo] }),
-      env: { ...process.env, AGENT_SNAP_BIN: bin },
+    verifyAgyBundle(agyRoot, bin, "packed agy tarball")
+
+    const releaseOs = process.platform === "win32" ? "windows" : process.platform === "darwin" ? "darwin" : "linux"
+    const releaseArch = process.arch === "arm64" ? "arm64" : "amd64"
+    const releaseExt = process.platform === "win32" ? ".exe" : ""
+    const releaseBinDir = join(work, "release-bins")
+    mkdirSync(releaseBinDir, { recursive: true })
+    const releaseBinName = `agent-snap_${versionReport.version}_${releaseOs}_${releaseArch}${releaseExt}`
+    copyFileSync(bin, join(releaseBinDir, releaseBinName))
+
+    const releaseDir = join(work, "release")
+    const releaseManifest = packageRelease({
+      root,
+      outDir: releaseDir,
+      version: versionReport.version,
+      binDir: releaseBinDir,
     })
-    if (agyHook.status !== 0 || agyHook.stdout !== "{}\n" || !agyHook.stderr.includes("session-start snapshot")) {
-      fail(`packed agy hook did not snapshot: status=${agyHook.status} stdout=${agyHook.stdout} stderr=${agyHook.stderr}`)
+    const releaseZip = join(releaseDir, `agent-snap-agy_${versionReport.version}.zip`)
+    const releaseSums = join(releaseDir, "SHA256SUMS")
+    if (!existsSync(releaseZip)) fail(`packageRelease missing zip: ${releaseZip}`)
+    if (!existsSync(releaseSums)) fail(`packageRelease missing SHA256SUMS: ${releaseSums}`)
+    if (!releaseManifest.binaries.includes(releaseBinName)) {
+      fail(`packageRelease missing copied binary ${releaseBinName}: ${JSON.stringify(releaseManifest.binaries)}`)
     }
-    const agyList = JSON.parse(run(bin, ["list", "--cwd", agyRepo])) as { snapshots: Array<{ reason: string; source?: string; host?: string }> }
-    if (JSON.stringify(agyList.snapshots.map(({ reason, source, host }) => [reason, source, host])) !== JSON.stringify([["session-start", "session-start", "agy"]])) {
-      fail(`packed agy hook left unexpected snapshots: ${JSON.stringify(agyList)}`)
+    const agyZipExtract = join(work, "agy-zip-extracted")
+    extractZip(releaseZip, agyZipExtract)
+    if (!existsSync(join(agyZipExtract, "assets", "logo.svg"))) {
+      fail("extracted agy release zip missing assets/logo.svg")
     }
-    rmSync(agyRepo, { recursive: true, force: true })
+    verifyAgyBundle(agyZipExtract, bin, "extracted agy release zip")
 
     // 3. Install the tarballs plus the pi peer dependency into a clean project,
     //    with npm because that is how Pi installs packages.

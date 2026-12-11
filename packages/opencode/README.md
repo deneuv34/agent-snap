@@ -51,6 +51,13 @@ Enable in `opencode.json(c)`:
 { "plugin": ["@agent-snap/opencode"] }
 ```
 
+To install or update OpenCode configuration automatically, run
+`sh scripts/install.sh --harness opencode` (or
+`.\scripts\install.ps1 -Harness opencode` on Windows). The installer preserves
+your existing `plugins` (2.x) or `plugin` (1.x) key in strict JSON
+`opencode.json(c)` files. You can also update or pin the
+`@agent-snap/opencode` entry in `opencode.json(c)` directly.
+
 The entry's default export carries `server` for 1.x and `setup` for 2.x;
 each host imports only its own adapter. On 2.x, tools that omit `cwd` use the
 calling session's directory.

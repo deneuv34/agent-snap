@@ -43,7 +43,20 @@ From this repository's marketplace, once `@agent-snap/claude-code` is on npm:
 ```text
 /plugin marketplace add deneuv34/agent-snap
 /plugin install agent-snap@agent-snap
+
+# Update marketplace metadata and the plugin
+/plugin marketplace update agent-snap
+/plugin update agent-snap@agent-snap
 ```
+
+To install or update the `agent-snap` binary and the Claude Code plugin
+together:
+
+```sh
+sh scripts/install.sh --harness claude-code
+```
+
+On Windows, run `.\scripts\install.ps1 -Harness claude-code`.
 
 From a local build, for one session:
 
