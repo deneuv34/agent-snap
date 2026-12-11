@@ -1,6 +1,6 @@
 ---
 name: agent-snap
-description: Use this skill when the user asks to create, list, or inspect Blink working-tree checkpoints or the snapshot timeline in Antigravity CLI.
+description: Use this skill when the user asks to create, list, or inspect Blink working-tree checkpoints or the snapshot timeline in Antigravity across the agy CLI, Antigravity IDE, and Antigravity App.
 ---
 
 # Working-tree checkpoints with agent-snap
@@ -9,7 +9,7 @@ Use the `agent-snap` MCP server tools to record and inspect Git working-tree sna
 
 ## Automatic lifecycle checkpoints
 
-Antigravity CLI runs two synchronous plugin hooks when this plugin is active.
+Antigravity runs two synchronous plugin hooks across the agy CLI, Antigravity IDE, and Antigravity App when this plugin is active.
 
 - `SessionStart` records a `session-start` baseline before the first model turn.
 - `Stop` records an `agent-stop` checkpoint after each finished turn.

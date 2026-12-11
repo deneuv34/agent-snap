@@ -32,12 +32,13 @@ Pull requests that implement a phase should mention that phase's tracking issue.
 
 ## First-class hosts
 
-FR-11 in [BLINK_SPEC.md](BLINK_SPEC.md) names four first-class hosts: OpenCode (`@agent-snap/opencode`), Pi Coding Agent (`@agent-snap/pi`), Claude Code (`@agent-snap/claude-code`), and Antigravity CLI (`@agent-snap/agy`). A phase that adds a host tool adds it to every first-class host, unless the phase's scope names the hosts.
+FR-11 in [BLINK_SPEC.md](BLINK_SPEC.md) names four first-class hosts: OpenCode (`@agent-snap/opencode`), Pi Coding Agent (`@agent-snap/pi`), Claude Code (`@agent-snap/claude-code`), and Antigravity (`@agent-snap/agy`). The `@agent-snap/agy` package covers Antigravity across the `agy` CLI, Antigravity IDE, and the Antigravity App. A phase that adds a host tool adds it to every first-class host, unless the phase's scope names the hosts.
 
-- Claude Code and Antigravity CLI joined with the create and list tools and the read-only tools of Phases 2, 3, 4, and 6: get, diff, restore plan, and retention report. Each takes a baseline at `SessionStart` and a snapshot at every `Stop`.
+- Claude Code and Antigravity joined with the create and list tools and the read-only tools of Phases 2, 3, 4, and 6: get, diff, restore plan, and retention report. Each takes a baseline at `SessionStart` and a snapshot at every `Stop`.
 - Every first-class host ships three Agent Skills (`agent-snap`, `agent-snap-review`, `agent-snap-restore-plan`) tailored to its tool names and lifecycle.
-- Phase 5 builds the confirmed restore for Pi and the CLI, and the plan tool's last line for Pi and OpenCode ([RESTORE.md](RESTORE.md)). Claude Code and Antigravity CLI get no restore. Whether their plan tools name the CLI `restore` command is open in section 14 of the spec.
+- Phase 5 builds the confirmed restore for Pi and the CLI, and the plan tool's last line for Pi and OpenCode ([RESTORE.md](RESTORE.md)). Claude Code and Antigravity get no restore. Whether their plan tools name the CLI `restore` command is open in section 14 of the spec.
 - Phase 6 adds no host tool that deletes, in any host.
+- Native release artifacts and install or update scripts keep the `agent-snap` binary and all four first-class hosts aligned across releases. `cmd/agent-snap` stays free of network calls and external configuration mutation code.
 
 ## Phase 0 — Baseline and Release Discipline
 

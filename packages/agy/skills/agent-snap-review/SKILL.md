@@ -1,6 +1,6 @@
 ---
 name: agent-snap-review
-description: Use this skill when the user asks to review, compare, or audit changes between two Blink working-tree snapshots using evidence-backed Git hunks in Antigravity CLI.
+description: Use this skill when the user asks to review, compare, or audit changes between two Blink working-tree snapshots using evidence-backed Git hunks in Antigravity across the agy CLI, Antigravity IDE, and Antigravity App.
 ---
 
 # Evidence-backed snapshot diff review
