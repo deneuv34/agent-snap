@@ -39,10 +39,11 @@ that decision, with install and rollback steps.
    - `@agent-snap/claude-code` is a Claude Code plugin. It takes a baseline at
      `SessionStart` and a snapshot at every `Stop`, serves the same six tools
      from a stdio MCP server, and ships Blink skills under `skills/`.
-   - `@agent-snap/agy` is an Antigravity CLI (`agy`) plugin. It takes a
-     baseline at `SessionStart` and a snapshot at every `Stop`, serves the same
-     six tools from a stdio MCP server (resolving the default `cwd` from MCP
-     `roots/list`), and ships Blink skills under `skills/`.
+   - `@agent-snap/agy` is an Antigravity (`agy` CLI, Antigravity IDE, and
+     Antigravity App) plugin. It takes a baseline at `SessionStart` and a
+     snapshot at every `Stop`, serves the same six tools from a stdio MCP
+     server (resolving the default `cwd` from MCP `roots/list`), and ships
+     Blink skills under `skills/`.
 3. Every create builds a tree from a **temporary index**
    (`GIT_INDEX_FILE` pointing at a scratch file), so the real index is never
    written. The commit is created with `git commit-tree` against hidden refs —
@@ -65,7 +66,7 @@ feature, with a diagram for each.
 - git 2.30+
 - To use the adapters: Pi runs them on Node.js 22.19+ (the same floor as Pi
   Coding Agent), OpenCode runs them on its bundled Bun, and the Claude Code
-  and Antigravity CLI plugins need Node.js 22.19+ on `PATH`.
+  and Antigravity plugins need Node.js 22.19+ on `PATH`.
 - To develop the adapters: Bun 1.4+, plus Node.js 22.19+ for the Node test
   run and pack-check.
 
@@ -75,6 +76,44 @@ Supported CI matrix, release artifacts, and publication steps:
 repository contents: [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md).
 
 ## Install
+
+Run the release installer to install or update the `agent-snap` binary and
+host integrations. The installer verifies each downloaded binary and
+`agent-snap-agy_<version>.zip` against `SHA256SUMS` and replaces existing files
+atomically. Re-run the installer to update the binary and selected integrations
+to the target release.
+
+Linux and macOS:
+
+```sh
+curl -fsSL https://github.com/deneuv34/agent-snap/releases/latest/download/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://github.com/deneuv34/agent-snap/releases/latest/download/install.ps1 | iex
+```
+
+From a local checkout, pass options to select integrations, scope, or version:
+
+```sh
+sh scripts/install.sh --harness auto --scope global
+sh scripts/install.sh --harness antigravity,claude-code,opencode,pi --scope project --version 0.1.0
+```
+
+```powershell
+.\scripts\install.ps1 -Harness auto -Scope global
+.\scripts\install.ps1 -Harness antigravity,claude-code,opencode,pi -Scope project -Version 0.1.0
+```
+
+- `--harness` (`-Harness`): `auto` (default, configures detected hosts), `all`, `none`, or a comma-separated list from `antigravity` (`agy`), `claude-code` (`claude`), `opencode`, and `pi`.
+- `--scope` (`-Scope`): `global` (default) or `project`.
+- `--version` (`-Version`): `latest` (default) or a release version such as `0.1.0`.
+- `--from-dir` (`-FromDir`): local release directory holding `SHA256SUMS` and release assets.
+- `--dry-run` (`-DryRun`): print planned steps without writing files or running host update commands.
+
+To build from source instead:
 
 ```sh
 # Go core
@@ -145,7 +184,7 @@ Error codes: `-32700` parse error, `-32601` method not found,
 integration sent the request. Each is a lowercase hyphenated token of at most
 64 characters. They are stored in the snapshot commit and returned by create,
 list, and get when present. The CLI records `source: cli`; the OpenCode, Pi, Claude Code, and
-Antigravity CLI integrations record their own host and event. Origin is reported by the
+Antigravity integrations record their own host and event. Origin is reported by the
 caller, so treat it as a label, not evidence. No session identifiers are
 stored. See FR-13 in [`docs/BLINK_SPEC.md`](docs/BLINK_SPEC.md).
 
@@ -312,7 +351,12 @@ in `opencode.json(c)` with the key your OpenCode version reads:
 { "plugin": ["@agent-snap/opencode"] }
 ```
 
-or copy the built package into `.opencode/plugins/`. The plugin:
+or copy the built package into `.opencode/plugins/`. To install or update
+OpenCode configuration automatically, run
+`sh scripts/install.sh --harness opencode` (or
+`.\scripts\install.ps1 -Harness opencode` on Windows). You can also update or
+pin the `@agent-snap/opencode` entry in `opencode.json(c)` directly. The
+plugin:
 
 - snapshots the session directory when a session is created,
 - coalesces `session.idle` bursts (1.5 s window) into one settled snapshot,
@@ -332,11 +376,16 @@ Set `AGENT_SNAP_BIN` if the binary is not on `PATH`.
 ### Pi Coding Agent extension
 
 Targets **Pi Coding Agent** (pi.dev, `@earendil-works/pi-coding-agent` 0.84
-through 1.x, Node >= 22.19). Install with Pi's package installer:
+through 1.x, Node >= 22.19). Install or update with Pi's package manager:
 
 ```sh
 pi install npm:@agent-snap/pi
+pi update npm:@agent-snap/pi
 ```
+
+To install or update the `agent-snap` binary and the Pi extension together,
+run `sh scripts/install.sh --harness pi` (or `.\scripts\install.ps1 -Harness pi`
+on Windows).
 
 Or place it directly — Pi's discovery scans extension directories one level
 deep and does **not** recurse into wrapper `node_modules`, so the manifest
@@ -375,13 +424,21 @@ Set `AGENT_SNAP_BIN` if the binary is not on `PATH`.
 
 ### Claude Code plugin
 
-Install from this repository's marketplace once `@agent-snap/claude-code` is
-on npm:
+Install or update from this repository's marketplace once
+`@agent-snap/claude-code` is on npm:
 
 ```text
 /plugin marketplace add deneuv34/agent-snap
 /plugin install agent-snap@agent-snap
+
+# Update the marketplace index and plugin
+/plugin marketplace update agent-snap
+/plugin update agent-snap@agent-snap
 ```
+
+To install or update the `agent-snap` binary and the Claude Code plugin
+together, run `sh scripts/install.sh --harness claude-code` (or
+`.\scripts\install.ps1 -Harness claude-code` on Windows).
 
 Or load a local build for one session with
 `claude --plugin-dir packages/claude-code`. The plugin:
@@ -404,10 +461,37 @@ It ships as one self-contained bundle, because Claude Code copies plugins into
 its cache and installs npm dependencies only from a registry lockfile. Set
 `AGENT_SNAP_BIN` if the binary is not on `PATH`.
 
-### Antigravity CLI plugin
+### Antigravity plugin
 
-Build the repository and install the plugin into Antigravity CLI (`agy`) from
-a local checkout:
+Targets Antigravity across the `agy` CLI, Antigravity IDE, and the Antigravity
+App. Install or update the verified `agent-snap-agy_<version>.zip` archive
+and the `agent-snap` binary with the release installer:
+
+```sh
+sh scripts/install.sh --harness antigravity
+```
+
+On Windows:
+
+```powershell
+.\scripts\install.ps1 -Harness antigravity
+```
+
+At `--scope global`, the installer runs `agy plugin install` when `agy` is
+available and otherwise writes `~/.gemini/config/plugins/agent-snap` (or
+`%USERPROFILE%\.gemini\config\plugins\agent-snap` on Windows) atomically. At
+`--scope project`, it writes `.agents/plugins/agent-snap`. Antigravity
+marketplaces can also resolve the plugin from
+`.antigravity-plugin/marketplace.json`. `packages/agy/plugin.json` declares
+`assets/logo.svg`, `displayName`, and `suggestedPrompts`.
+
+Antigravity hooks and the MCP server require Node.js 22.19 or later on `PATH`.
+Antigravity IDE and the Antigravity App often launch with a minimal
+non-interactive or GUI `PATH`, so keep `node` 22.19 or later on your default
+system `PATH` (`/usr/local/bin`, `/opt/homebrew/bin`, `/usr/bin`, or Windows
+Machine/User `PATH`).
+
+For local development from a checkout:
 
 ```sh
 bun install && bun run build

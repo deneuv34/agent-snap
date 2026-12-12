@@ -1,6 +1,6 @@
 ---
 name: agent-snap-restore-plan
-description: Use this skill when the user asks to preview restoring a Blink snapshot, inspect restore blockers, or check snapshot namespace retention in Antigravity CLI.
+description: Use this skill when the user asks to preview restoring a Blink snapshot, inspect restore blockers, or check snapshot namespace retention in Antigravity across the agy CLI, Antigravity IDE, and Antigravity App.
 ---
 
 # Read-only restore planning and retention inspection

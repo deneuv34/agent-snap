@@ -47,11 +47,16 @@ reads. The extension:
 
 ## Install
 
-Use Pi's package installer:
+Use Pi's package installer to install or update the extension:
 
 ```sh
 pi install npm:@agent-snap/pi
+pi update npm:@agent-snap/pi
 ```
+
+To install or update the `agent-snap` binary and the Pi extension together,
+run `sh scripts/install.sh --harness pi` (or `.\scripts\install.ps1 -Harness pi`
+on Windows).
 
 Pi installs the package (including its `@agent-snap/core` dependency) and
 discovers it via the `pi.extensions` manifest.

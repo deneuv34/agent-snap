@@ -24,12 +24,11 @@ binary built on that OS, including from a compiled Bun host like OpenCode.
 
 ## Versioning
 
-- Semver. Bump `internal/protocol.Version` and every `@agent-snap/*` `package.json`
-  together.
+- Semver. Bump `internal/protocol.Version`, every `@agent-snap/*` `package.json`, `packages/claude-code/.claude-plugin/plugin.json`, `packages/claude-code/src/mcp.ts` (`PLUGIN_VERSION`), `packages/agy/plugin.json`, `packages/agy/src/mcp.ts` (`PLUGIN_VERSION`), and `.antigravity-plugin/marketplace.json` together.
 - Record the change in [CHANGELOG.md](../CHANGELOG.md).
 - Release binaries should set
   `-ldflags "-X github.com/deneuv34/agent-snap/internal/protocol.Version=x.y.z"`.
-- Do not publish npm packages whose version disagrees with `agent-snap version`.
+- Do not publish npm packages or plugin archives whose version disagrees with `agent-snap version`.
 
 ## Artifacts
 
@@ -55,14 +54,24 @@ GOOS=linux GOARCH=amd64 go build -trimpath \
   -o "dist/agent-snap_${VERSION}_linux_amd64" ./cmd/agent-snap
 ```
 
-Publish SHA-256 checksums next to the binaries:
+Publish SHA-256 checksums covering the binaries and `agent-snap-agy_<version>.zip`:
 
 ```sh
 cd dist
-shasum -a 256 agent-snap_* > SHA256SUMS
+shasum -a 256 agent-snap_* agent-snap-agy_*.zip > SHA256SUMS
 ```
 
 Verify with `shasum -a 256 -c SHA256SUMS`.
+
+### Antigravity plugin bundle and marketplace
+
+Package `packages/agy` into a self-contained zip archive named `agent-snap-agy_<version>.zip` for GitHub Releases. The archive includes `plugin.json`, `hooks.json`, `mcp_config.json`, `assets/`, `skills/`, `dist/main.js`, `README.md`, and `LICENSE`, with no `src/` or `node_modules/` directory. Include its digest in `SHA256SUMS`.
+
+The repository root provides `.antigravity-plugin/marketplace.json` so `agy plugin install`, Antigravity IDE, and the Antigravity App resolve the `agent-snap` plugin directly.
+
+### Install and update scripts
+
+Publish `scripts/install.sh` and `scripts/install.ps1` as GitHub Release assets alongside the binaries, `agent-snap-agy_<version>.zip`, and `SHA256SUMS`. These scripts install or update the `agent-snap` binary and configure Antigravity, Claude Code, OpenCode, and Pi while keeping `cmd/agent-snap` free of network calls and external configuration writes.
 
 ### npm packages
 
@@ -74,15 +83,19 @@ Published packages and their tarball contents (`files` in each `package.json`):
 | `@agent-snap/opencode` | `dist/`, `skills/`, `README.md`, `LICENSE` (`dist/index.js` and bundled skills present; no stale `plugin.js`) |
 | `@agent-snap/pi` | `dist/`, `skills/`, `README.md`, `LICENSE` (`dist/extension.js` and bundled skills present; no `orca-plugin.json`) |
 | `@agent-snap/claude-code` | `.claude-plugin/`, `hooks/`, `.mcp.json`, `skills/`, `dist/`, `README.md`, `LICENSE` (`dist/main.js` and bundled skills present; no `src/`; no runtime `dependencies`) |
-| `@agent-snap/agy` | `plugin.json`, `hooks.json`, `mcp_config.json`, `skills/`, `dist/`, `README.md`, `LICENSE` (`dist/main.js` and bundled skills present; no `src/`; no runtime `dependencies`) |
+| `@agent-snap/agy` | `plugin.json`, `hooks.json`, `mcp_config.json`, `assets/`, `skills/`, `dist/`, `README.md`, `LICENSE` (`dist/main.js`, `assets/logo.svg`, and bundled skills present; no `src/`; no runtime `dependencies`) |
 
 `bun run pack-check` is the automated content and clean-install gate.
+
+### Automated release workflow
+
+`.github/workflows/release.yml` runs on `v*` tags. The workflow runs the test and build gates, compiles the six Go binaries with `internal/protocol.Version` matching the tag, builds the TypeScript packages, builds `agent-snap-agy_<version>.zip`, computes `SHA256SUMS` over the binaries and `agent-snap-agy_<version>.zip`, and attaches the binaries, `agent-snap-agy_<version>.zip`, `SHA256SUMS`, `scripts/install.sh`, and `scripts/install.ps1` to the GitHub Release.
 
 ## Pre-publish checklist
 
 - [ ] [CHANGELOG.md](../CHANGELOG.md) has an entry for this version
-- [ ] `internal/protocol.Version`, all five npm versions, `packages/claude-code/.claude-plugin/plugin.json`, and `packages/agy/plugin.json` match
-- [ ] Local gates pass (same set as CI; include `gofmt`):
+- [ ] `internal/protocol.Version`, all five npm versions, `packages/claude-code/.claude-plugin/plugin.json`, `packages/claude-code/src/mcp.ts` (`PLUGIN_VERSION`), `packages/agy/plugin.json`, `packages/agy/src/mcp.ts` (`PLUGIN_VERSION`), and `.antigravity-plugin/marketplace.json` match
+- [ ] Local gates pass, matching CI and including `gofmt`:
 
 ```sh
 test -z "$(gofmt -l .)"
@@ -97,9 +110,10 @@ AGENT_SNAP_BIN="$PWD/bin/agent-snap" bun run smoke
 AGENT_SNAP_BIN="$PWD/bin/agent-snap" bun run pack-check
 ```
 
+- [ ] `agy plugin validate packages/agy --strict --json` passes with zero errors, zero warnings, and zero notes
 - [ ] CI is green on the matrix above
-- [ ] Binaries built with the version ldflag
-- [ ] `SHA256SUMS` generated and stored with the binaries
+- [ ] `.github/workflows/release.yml` builds the binaries with the version ldflag, `agent-snap-agy_<version>.zip`, `scripts/install.sh`, and `scripts/install.ps1`
+- [ ] `SHA256SUMS` covers all release binaries and `agent-snap-agy_<version>.zip` and is uploaded with the release
 - [ ] `bun pm pack` for each workspace inspected (or pack-check passed)
 - [ ] npm publish in dependency order: `core`, then `opencode`, `pi`, `claude-code`, and `agy`
 - [ ] GitHub release notes point at the changelog and checksums

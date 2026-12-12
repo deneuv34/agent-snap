@@ -282,19 +282,21 @@ Claude Code runs each hook as a separate short-lived process, so the plugin keep
 - Send host `claude-code` on every create, with source `session-start` (`SessionStart`), `agent-stop` (`Stop`), or `tool` (`agent_snap_create`).
 - Ship the three Agent Skills (`agent-snap`, `agent-snap-review`, `agent-snap-restore-plan`) under `skills/` inside the plugin root, referencing Claude Code's `mcp__plugin_agent-snap_agent-snap__<tool>` names and lifecycle.
 
-#### Antigravity CLI (`agy`)
+#### Antigravity
 
-Antigravity runs each hook as a short-lived process whose working directory is the plugin directory (`PLUGIN_ROOT`), and launches plugin MCP servers in the same directory. `agy plugin install` copies the plugin into the user's plugin directory without running npm install, so the plugin ships as one self-contained bundle with no runtime npm dependencies.
+This integration supports Antigravity across the `agy` CLI, Antigravity IDE, and the Antigravity 2.0 App. All three surfaces share `~/.gemini/config/plugins/` for user-scoped plugins and `.agents/plugins/` for project-scoped plugins. Antigravity runs each hook as a short-lived process whose working directory is the plugin directory, `PLUGIN_ROOT`, and starts plugin MCP servers in the same directory. Native plugin installation copies the plugin files without running `npm install`, so the plugin ships as one self-contained bundle with no runtime npm dependencies.
 
-- Each hook reads Antigravity's camelCase hook JSON from stdin, resolves the repository path from `cwd` (falling back to the first non-blank entry of `workspacePaths`), creates at most one snapshot through `SnapClient`, closes the client, writes a JSON object to stdout, and exits 0. Failures go to stderr and never block the host.
+- The native manifest `plugin.json` declares `$schema`, `displayName`, `logo` at `assets/logo.svg`, `suggestedPrompts`, `author`, and `homepage`. The plugin name and MCP server name remain `agent-snap`, and the stored snapshot `host` value remains `agy` per [NAMESPACE.md](NAMESPACE.md).
+- Native Antigravity distribution ships a self-contained zip archive `agent-snap-agy_<version>.zip` and `.antigravity-plugin/marketplace.json`. Both allow `agy plugin install`, Antigravity IDE, and the Antigravity 2.0 App to install and update `agent-snap`.
+- Each hook reads Antigravity's camelCase hook JSON from stdin, resolves the repository path from `cwd` or the first non-blank entry of `workspacePaths`, creates at most one snapshot through `SnapClient`, closes the client, writes a JSON object to stdout, and exits 0. Failures go to stderr and never block the host.
 - At `SessionStart`, create a `session-start` baseline and write `{}` on stdout so no extra step is injected. Antigravity finishes the hook before calling the model, so the baseline is a session-start barrier.
 - At `Stop`, create an `agent-stop` snapshot synchronously and write `{"decision":"allow"}` on stdout so the turn always finishes cleanly. No coalescing window or busy cancellation applies.
 - Malformed or unrecognized hook input never touches `SnapClient`, logs the rejection to stderr when malformed, writes `{"decision":"allow"}` for `Stop` and `{}` otherwise, and exits 0.
 - Each hook declares a 60-second timeout, so the client's 30-second request timeout and its teardown finish before Antigravity cancels the hook.
-- A stdio MCP server (`mcp_config.json`, server name `agent-snap`, plugin name `agent-snap`), started once per session, owns one `SnapClient` and exposes `agent_snap_create(reason?, cwd?)`, `agent_snap_list(cwd?, limit?)`, `agent_snap_get(id, cwd?)`, `agent_snap_diff(from, to, offset?, max_patch_bytes?, cwd?)`, `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)`, and `agent_snap_retention_report(offset?, cwd?)` with caller cancellation support.
-- Because Antigravity starts plugin MCP servers with `process.cwd()` equal to `PLUGIN_ROOT` rather than the user's workspace, the server queries `roots/list` after `notifications/initialized` (and refreshes on `notifications/roots/list_changed`) when the client advertises `capabilities.roots`, using the first `file://` root URI as default `cwd` and falling back to `process.cwd()` when no root is available.
-- The server enforces the same closed schemas, bounds, 4 MiB stdin line limit, `initialize` version negotiation (MCP 2024-11-05 through 2025-11-25), `server/discover` `-32601` fallback, `notifications/cancelled` aborts, and shutdown cleanup as Claude Code.
-- Send host `agy` on every create, with source `session-start` (`SessionStart`), `agent-stop` (`Stop`), or `tool` (`agent_snap_create`).
+- A stdio MCP server declared in `mcp_config.json` with server name `agent-snap` and plugin name `agent-snap` starts once per session, owns one `SnapClient`, and exposes `agent_snap_create(reason?, cwd?)`, `agent_snap_list(cwd?, limit?)`, `agent_snap_get(id, cwd?)`, `agent_snap_diff(from, to, offset?, max_patch_bytes?, cwd?)`, `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)`, and `agent_snap_retention_report(offset?, cwd?)` with caller cancellation support.
+- Antigravity starts plugin MCP servers with `process.cwd()` equal to `PLUGIN_ROOT` rather than the user's workspace. When the client advertises `capabilities.roots`, the server queries `roots/list` after `notifications/initialized` and refreshes on `notifications/roots/list_changed`. It uses the first `file://` root URI as default `cwd` and falls back to `process.cwd()` when no root is available.
+- The server enforces the same closed schemas, bounds, 4 MiB stdin line limit, MCP `initialize` version negotiation for `2024-11-05` through `2025-11-25`, `server/discover` `-32601` fallback, `notifications/cancelled` aborts, and shutdown cleanup as Claude Code.
+- Send host `agy` on every create. Use source `session-start` for `SessionStart`, `agent-stop` for `Stop`, and `tool` for `agent_snap_create`.
 - Ship the three Agent Skills (`agent-snap`, `agent-snap-review`, `agent-snap-restore-plan`) under `skills/` inside the plugin root.
 
 #### Every host
@@ -824,7 +826,7 @@ The command never exits `2` on purpose, because Go exits `2` on a panic. Any sta
 OpenCode plugin ────────┐
 Pi extension ───────────┼─ TypeScript SnapClient ─ JSONL/stdin-stdout ─ Go core ─ Git plumbing
 Claude Code plugin ─────┤                                                 │
-Antigravity CLI plugin ─┘                                                 └─ hidden refs and Git objects
+Antigravity plugin ─────┘                                                 └─ hidden refs and Git objects
 ```
 
 ### 7.1 Components
@@ -838,7 +840,7 @@ Antigravity CLI plugin ─┘                                                 �
 | `packages/opencode` | OpenCode lifecycle integration, manual tools, and skills. |
 | `packages/pi` | Pi lifecycle integration, manual tools, commands, and skills. |
 | `packages/claude-code` | Claude Code hook process, MCP tool server, plugin manifest, and skills. |
-| `packages/agy` | Antigravity CLI hook process, MCP tool server with roots resolution, plugin manifest, and skills. |
+| `packages/agy` | Antigravity hook process, MCP tool server with roots resolution, native plugin manifest and logo, and skills for the `agy` CLI, Antigravity IDE, and the Antigravity 2.0 App. |
 
 ### 7.2 Storage model
 
@@ -1307,8 +1309,8 @@ Add configurable retention, garbage collection, observability, and policy contro
 These decisions need product and engineering agreement before their related milestones begin:
 
 - Settled: `refs/agent-snapshots/` remains the namespace, with no `refs/blink/` and no migration layer. See [NAMESPACE.md](NAMESPACE.md).
-- Settled: OpenCode, Pi Coding Agent, Claude Code, and Antigravity CLI (`agy`) are the first-class hosts. FR-11 specifies each.
-- Whether the Claude Code and Antigravity CLI restore plan tools end with the `agent-snap restore` command line once FR-16 ships, as the OpenCode tool will. Until then they keep the FR-15 ending, and neither host gets a restore-apply tool.
+- Settled: OpenCode, Pi Coding Agent, Claude Code, and Antigravity are the first-class hosts, where Antigravity covers the `agy` CLI, Antigravity IDE, and the Antigravity 2.0 App. FR-11 specifies each.
+- Whether the Claude Code and Antigravity restore plan tools end with the `agent-snap restore` command line once FR-16 ships, as the OpenCode tool will. Until then they keep the FR-15 ending, and neither host gets a restore-apply tool.
 - Whether review intelligence is local-only, host-provided, or supported by an optional service.
 - Retention defaults, storage quotas, and whether checkpoints may be explicitly exported or shared.
 - Versioning for the Blink product release. [NAMESPACE.md](NAMESPACE.md) settled the package names and the executable aliases. The packages stay `@agent-snap/*`, and the executable stays `agent-snap` with no `blink` alias.

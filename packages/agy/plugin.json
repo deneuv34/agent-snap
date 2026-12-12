@@ -1,7 +1,20 @@
 {
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "agent-snap",
+  "displayName": "Blink (agent-snap)",
   "version": "0.1.0",
-  "description": "Blink: zero-impact Git working-tree snapshots for Antigravity CLI sessions. A baseline at session start, a checkpoint after every turn, read-only snapshot tools, and workflow skills.",
+  "description": "Blink: zero-impact Git working-tree snapshots for Antigravity sessions. A baseline at session start, a checkpoint after every turn, read-only snapshot tools, and workflow skills.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Create a Blink working-tree snapshot before starting this refactor",
+    "Compare the last two snapshots and cite the changed hunks",
+    "Preview a restore plan for the latest snapshot and check for blockers"
+  ],
+  "author": {
+    "name": "deneuv34",
+    "url": "https://github.com/deneuv34"
+  },
+  "homepage": "https://github.com/deneuv34/agent-snap#readme",
   "license": "MIT",
   "repository": "https://github.com/deneuv34/agent-snap",
   "keywords": ["snapshot", "git", "checkpoint", "working-tree"]

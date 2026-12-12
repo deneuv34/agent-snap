@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { readdirSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { PLUGIN_VERSION } from "../src/mcp.js"
@@ -43,7 +43,7 @@ test("package.json ships plugin manifests, skills, and dist with no runtime depe
   assert.equal(pkg.type, "module")
   assert.equal(pkg.dependencies, undefined, "plugin bundle must not declare runtime dependencies")
   assert.equal(pkg.devDependencies?.["@agent-snap/core"], PLUGIN_VERSION)
-  for (const entry of ["plugin.json", "hooks.json", "mcp_config.json", "skills", "dist", "README.md", "LICENSE"]) {
+  for (const entry of ["plugin.json", "hooks.json", "mcp_config.json", "assets", "skills", "dist", "README.md", "LICENSE"]) {
     assert.ok(pkg.files.includes(entry), `package.json files missing ${entry}`)
   }
   assert.match(pkg.scripts.build, /dist\/main\.js/)
@@ -51,19 +51,52 @@ test("package.json ships plugin manifests, skills, and dist with no runtime depe
 
 test("plugin.json, hooks.json, and mcp_config.json follow Antigravity native plugin format", () => {
   const manifest = readJson<{
+    $schema: string
     name: string
+    displayName: string
     version: string
     description: string
+    logo: string
+    suggestedPrompts: string[]
+    author: { name: string; url: string }
+    homepage: string
     license: string
     repository: string
     keywords: string[]
   }>("plugin.json")
+  assert.equal(manifest.$schema, "https://antigravity.google/schemas/v1/plugin.json")
   assert.equal(manifest.name, "agent-snap")
+  assert.equal(manifest.displayName, "Blink (agent-snap)")
   assert.equal(manifest.version, PLUGIN_VERSION)
   assert.ok(manifest.description.length > 0)
+  assert.equal(manifest.logo, "assets/logo.svg")
+  assert.ok(Array.isArray(manifest.suggestedPrompts))
+  assert.equal(manifest.suggestedPrompts.length, 3)
+  for (const prompt of manifest.suggestedPrompts) {
+    assert.equal(typeof prompt, "string")
+    assert.ok(prompt.trim().length > 0, "suggestedPrompts entries must be non-empty")
+  }
+  assert.deepEqual(manifest.author, { name: "deneuv34", url: "https://github.com/deneuv34" })
+  assert.equal(manifest.homepage, "https://github.com/deneuv34/agent-snap#readme")
   assert.equal(manifest.license, "MIT")
   assert.equal(manifest.repository, "https://github.com/deneuv34/agent-snap")
   assert.deepEqual(manifest.keywords, ["snapshot", "git", "checkpoint", "working-tree"])
+
+  const logoPath = join(pkgRoot, manifest.logo)
+  assert.ok(existsSync(logoPath), `logo file missing at ${manifest.logo}`)
+  const logoSvg = readFileSync(logoPath, "utf8")
+  const svgTag = logoSvg.match(/<svg\b([^>]*)>/)
+  assert.ok(svgTag, "logo.svg must contain an <svg> root element")
+  assert.ok(logoSvg.includes("</svg>"), "logo.svg must close the <svg> element")
+  assert.match(svgTag[1], /\bxmlns=["']http:\/\/www\.w3\.org\/2000\/svg["']/)
+  const width = Number(svgTag[1].match(/\bwidth=["'](\d+(?:\.\d+)?)["']/)?.[1])
+  const height = Number(svgTag[1].match(/\bheight=["'](\d+(?:\.\d+)?)["']/)?.[1])
+  assert.ok(Number.isFinite(width) && width > 0, "logo.svg must define a positive numeric width")
+  assert.equal(width, height, "logo.svg width and height must be square")
+  const viewBox = svgTag[1].match(/\bviewBox=["']0\s+0\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)["']/)
+  assert.ok(viewBox, "logo.svg must define a viewBox starting at 0 0")
+  assert.equal(Number(viewBox[1]), Number(viewBox[2]), "logo.svg viewBox must be square")
+  assert.equal(Number(viewBox[1]), width, "logo.svg viewBox must match width and height")
 
   const hooks = readJson<{
     "agent-snap": {

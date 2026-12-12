@@ -1,0 +1,210 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without v prefix (leave empty for dry-run verification)"
+        required: false
+        type: string
+        default: ""
+      publish_npm:
+        description: "Publish @agent-snap/* packages to npm when NPM_TOKEN is configured"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  id-token: write
+
+env:
+  BUN_VERSION: "1.4.0"
+
+jobs:
+  release:
+    name: Verify, package, and release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26.x"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Resolve release version
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            RAW="$REF_NAME"
+          elif [ -n "$INPUT_VERSION" ]; then
+            RAW="$INPUT_VERSION"
+          else
+            RAW="$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).version')"
+          fi
+          VERSION="${RAW#v}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release version: $RAW" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Verify version alignment
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bun run scripts/package-release.ts --check "$VERSION"
+
+      - name: gofmt
+        run: test -z "$(gofmt -l .)"
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test ./... -count=1 -timeout 20m -json | node scripts/go-test-summary.mjs release
+
+      - name: Install JS dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build TypeScript packages
+        run: bun run build
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Unit tests (Bun)
+        run: bun run test
+
+      - name: Unit tests (Node)
+        run: bun run test:node
+
+      - name: Build host binary for smoke and pack checks
+        run: go build -o bin/agent-snap ./cmd/agent-snap
+
+      - name: Smoke check
+        env:
+          AGENT_SNAP_BIN: ${{ github.workspace }}/bin/agent-snap
+        run: bun run smoke
+
+      - name: Pack check
+        env:
+          AGENT_SNAP_BIN: ${{ github.workspace }}/bin/agent-snap
+        run: bun run pack-check
+
+      - name: Build release Go binaries
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/release
+          for target in \
+            "linux amd64" \
+            "linux arm64" \
+            "darwin amd64" \
+            "darwin arm64" \
+            "windows amd64" \
+            "windows arm64"; do
+            IFS=' ' read -r GOOS_VAL GOARCH_VAL <<< "$target"
+            EXT=""
+            if [ "$GOOS_VAL" = "windows" ]; then
+              EXT=".exe"
+            fi
+            OUT="dist/release/agent-snap_${VERSION}_${GOOS_VAL}_${GOARCH_VAL}${EXT}"
+            CGO_ENABLED=0 GOOS="$GOOS_VAL" GOARCH="$GOARCH_VAL" go build \
+              -trimpath \
+              -ldflags "-s -w -X github.com/deneuv34/agent-snap/internal/protocol.Version=${VERSION}" \
+              -o "$OUT" \
+              ./cmd/agent-snap
+          done
+
+      - name: Package Antigravity zip, marketplace.json, and SHA256SUMS
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bun run scripts/package-release.ts --version "$VERSION" --out dist/release
+
+      - name: Copy install scripts into release directory
+        run: |
+          set -euo pipefail
+          cp scripts/install.sh dist/release/install.sh
+          cp scripts/install.ps1 dist/release/install.ps1
+          chmod +x dist/release/install.sh
+
+      - name: Verify SHA256SUMS
+        run: (cd dist/release && sha256sum -c SHA256SUMS)
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: agent-snap-release-${{ steps.version.outputs.version }}
+          path: dist/release
+
+      - name: Publish GitHub Release
+        if: ${{ github.event_name == 'push' || inputs.version != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TARGET_SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="$(mktemp)"
+          trap 'rm -f "$NOTES_FILE"' EXIT
+          printf '%s\n' \
+            "Release ${TAG} of \`agent-snap\` (Blink)." \
+            "" \
+            "- Checksums: \`SHA256SUMS\`" \
+            "- Antigravity plugin archive: \`agent-snap-agy_${VERSION}.zip\`" \
+            "- Antigravity marketplace manifest: \`marketplace.json\`" \
+            "- Install scripts: \`install.sh\` (macOS/Linux), \`install.ps1\` (Windows)" \
+            "- Changelog: [\`CHANGELOG.md\`](https://github.com/${REPO}/blob/${TAG}/CHANGELOG.md)" \
+            > "$NOTES_FILE"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/release/* --clobber
+            gh release edit "$TAG" --title "agent-snap $TAG" --notes-file "$NOTES_FILE" --draft=false
+          else
+            gh release create "$TAG" dist/release/* --target "$TARGET_SHA" --title "agent-snap $TAG" --notes-file "$NOTES_FILE"
+          fi
+
+      - name: Publish npm packages
+        if: ${{ github.event_name == 'push' || (inputs.version != '' && inputs.publish_npm) }}
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NPM_TOKEN:-}" ]; then
+            echo "NPM_TOKEN is not configured; skipping npm publish."
+            exit 0
+          fi
+          NPMRC_FILE="$(mktemp)"
+          TARBALL_DIR="$(mktemp -d)"
+          trap 'rm -rf "$NPMRC_FILE" "$TARBALL_DIR"' EXIT
+          printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$NPMRC_FILE"
+          chmod 600 "$NPMRC_FILE"
+          export NPM_CONFIG_USERCONFIG="$NPMRC_FILE"
+
+          for pkg_dir in packages/core packages/opencode packages/pi packages/claude-code packages/agy; do
+            pkg_name="$(node -e "process.stdout.write(JSON.parse(require('node:fs').readFileSync(process.argv[1], 'utf8')).name)" "$pkg_dir/package.json")"
+            if npm view "${pkg_name}@${VERSION}" version >/dev/null 2>&1; then
+              echo "Skipping ${pkg_name}@${VERSION} (already published)"
+              continue
+            fi
+            tgz="$(cd "$pkg_dir" && bun pm pack --destination "$TARBALL_DIR" --quiet | tail -n 1)"
+            npm publish "$tgz" --access public
+          done

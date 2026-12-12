@@ -461,9 +461,9 @@ add it.
 Hosts depend on `SnapLike` only. They do not spawn `agent-snap` themselves
 and do not invoke Git.
 
-The text exports are additive. Pi, OpenCode, Claude Code, and Antigravity CLI
+The text exports are additive. Pi, OpenCode, Claude Code, and Antigravity
 build their tool text with them. Pi and OpenCode pin `@agent-snap/core` to
-their own version, and Claude Code and Antigravity CLI bundle it, so the hosts
+their own version, and Claude Code and Antigravity bundle it, so the hosts
 of one release print the same text.
 
 ## OpenCode plugin (`@agent-snap/opencode`)
@@ -544,12 +544,17 @@ from the npm package. The package is one bundle, `dist/main.js`, with
 | Origin | Host `claude-code`; source `session-start`, `agent-stop`, or `tool`. |
 | Skills | Ships `agent-snap`, `agent-snap-review`, and `agent-snap-restore-plan` under `skills/` in the plugin root. |
 
-## Antigravity CLI plugin (`@agent-snap/agy`)
+## Antigravity plugin (`@agent-snap/agy`)
 
-Needs `node` 22.19 or later on `PATH`. The plugin (`plugin.json`) and its MCP
-server (`mcp_config.json`) are both named `agent-snap`. The package is one
-bundle, `dist/main.js`, with `@agent-snap/core` inside and no runtime npm
-dependencies.
+Targets Antigravity across the `agy` CLI, Antigravity IDE, and the Antigravity
+App. Needs `node` 22.19 or later on `PATH` (including the non-interactive or GUI
+`PATH` used by Antigravity IDE and the Antigravity App). The plugin
+(`plugin.json`, which declares `displayName`, `assets/logo.svg`, and
+`suggestedPrompts`) and its MCP server (`mcp_config.json`) are both named
+`agent-snap`. `.antigravity-plugin/marketplace.json` at the repository root
+registers `agent-snap` for Antigravity marketplace installation using the
+`agent-snap-agy_<version>.zip` release archive. The package is one bundle,
+`dist/main.js`, with `@agent-snap/core` inside and no runtime npm dependencies.
 
 | Hook / tool | Behaviour |
 | --- | --- |

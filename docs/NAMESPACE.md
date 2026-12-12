@@ -23,7 +23,9 @@ Its policy is that nothing migrates.
 | Snapshot commit message | `agent-snap: <reason>`, with `Agent-Snap-Source` and `Agent-Snap-Host` lines | Every 0.1.0 and later reader that parses origin (FR-13). |
 | Host tools and Pi commands | `agent_snap_*` tools and `agent-snap-*` commands | Agent prompts, permission rules, and session transcripts that name them. |
 | Claude Code plugin, MCP server, and marketplace | `agent-snap` for each | `/plugin install agent-snap@agent-snap`, and permission rules that name a tool as `mcp__plugin_agent-snap_agent-snap__agent_snap_*`. |
-| Antigravity CLI plugin and MCP server | `agent-snap` for each | `agy plugin install` directory name and MCP tool prefix `mcp_agent-snap_agent-snap_agent_snap_*`. |
+| Antigravity plugin and MCP server | `agent-snap` for each | `agy plugin install` directory name, `.antigravity-plugin/marketplace.json`, `agent-snap-agy_<version>.zip`, and MCP tool prefix `mcp_agent-snap_agent-snap_agent_snap_*`. |
+
+Both `.antigravity-plugin/marketplace.json` and `agent-snap-agy_<version>.zip` keep `agent-snap` and `@agent-snap/agy` unchanged.
 
 ## Refs stay under `refs/agent-snapshots/`
 
@@ -170,6 +172,30 @@ name pins it, and OpenCode installs that exact version.
 
 // OpenCode 1.x
 { "plugin": ["@agent-snap/opencode@0.1.0"] }
+```
+
+Antigravity (pins `0.1.0` for both the `agent-snap` binary and `agent-snap-agy_0.1.0.zip`):
+
+```sh
+sh scripts/install.sh --version 0.1.0 --harness antigravity
+```
+
+On Windows, run `.\scripts\install.ps1 -Version 0.1.0 -Harness antigravity`. The
+installer verifies `agent-snap-agy_0.1.0.zip` against `SHA256SUMS` and replaces
+the installed plugin directory atomically.
+
+Claude Code (pins the matching `0.1.0` binary and updates or reinstalls the plugin):
+
+```sh
+sh scripts/install.sh --version 0.1.0 --harness claude-code
+```
+
+Or in Claude Code, reinstall from the marketplace or load a `0.1.0` checkout with
+`claude --plugin-dir packages/claude-code`:
+
+```text
+/plugin uninstall agent-snap@agent-snap
+/plugin install agent-snap@agent-snap
 ```
 
 Snapshots taken by either version stay listed by both, because both read and

@@ -1,12 +1,13 @@
 {
   "name": "@agent-snap/agy",
   "version": "0.1.0",
-  "description": "Blink plugin for Antigravity CLI (agy): baseline snapshot at SessionStart, snapshot at Stop, read-only snapshot tools over MCP, and Blink skills",
+  "description": "Blink plugin for Antigravity (agy CLI, Antigravity IDE, and Antigravity App): baseline snapshot at SessionStart, snapshot at Stop, read-only snapshot tools over MCP, and Blink skills",
   "type": "module",
   "files": [
     "plugin.json",
     "hooks.json",
     "mcp_config.json",
+    "assets",
     "skills",
     "dist",
     "README.md",
