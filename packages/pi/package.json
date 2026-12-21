@@ -20,6 +20,11 @@
       "skills"
     ]
   },
+  "omp": {
+    "extensions": [
+      "dist/extension.js"
+    ]
+  },
   "files": [
     "dist",
     "skills",

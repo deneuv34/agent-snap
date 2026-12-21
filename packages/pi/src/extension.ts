@@ -17,6 +17,23 @@ import { formatPiRestorePlanLastLine, registerRestoreCommand } from "./restore.j
 
 const IDLE_COALESCE_MS = 1500
 const HOST = "pi"
+const OMP_HOST = "omp"
+
+type OmpRuntimeAPI = ExtensionAPI & {
+  readonly typebox?: unknown
+  readonly arktype?: unknown
+  setLabel?: (label: string) => void
+}
+
+function isOmpRuntime(pi: ExtensionAPI): pi is OmpRuntimeAPI {
+  const candidate = pi as OmpRuntimeAPI
+  return (
+    typeof candidate.typebox === "object" &&
+    candidate.typebox !== null &&
+    typeof candidate.arktype === "object" &&
+    candidate.arktype !== null
+  )
+}
 
 export interface AgentSnapExtensionDeps {
   client: SnapLike
@@ -31,6 +48,7 @@ export function createAgentSnapExtension(deps: AgentSnapExtensionDeps): (pi: Ext
   const log = deps.log ?? (() => {})
   const scheduler = createCoalescedScheduler(deps.coalesceDelayMs ?? IDLE_COALESCE_MS)
   const baselines = new Set<Promise<void>>()
+  let host = HOST
 
   const trackBaseline = (promise: Promise<void>) => {
     baselines.add(promise)
@@ -39,7 +57,7 @@ export function createAgentSnapExtension(deps: AgentSnapExtensionDeps): (pi: Ext
 
   const baseline = async (cwd: string) => {
     try {
-      const snap = await client.create(cwd, "session-start", undefined, { source: "session-start", host: HOST })
+      const snap = await client.create(cwd, "session-start", undefined, { source: "session-start", host })
       log(`agent-snap: baseline snapshot ${snap.id}`)
     } catch (err) {
       log(`agent-snap: baseline snapshot failed: ${err instanceof Error ? err.message : String(err)}`)
@@ -58,7 +76,7 @@ export function createAgentSnapExtension(deps: AgentSnapExtensionDeps): (pi: Ext
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       const cwd = params.cwd ?? ctx.cwd
-      const snap = await client.create(cwd, params.reason ?? "manual", undefined, { source: "tool", host: HOST })
+      const snap = await client.create(cwd, params.reason ?? "manual", undefined, { source: "tool", host })
       return {
         content: [{ type: "text", text: formatCreated(snap) }],
         details: { snapshot: snap },
@@ -174,6 +192,9 @@ export function createAgentSnapExtension(deps: AgentSnapExtensionDeps): (pi: Ext
   })
 
   return function agentSnapExtension(pi: ExtensionAPI): void {
+    const omp = isOmpRuntime(pi)
+    host = omp ? OMP_HOST : HOST
+
     pi.on("session_start", async (_event, ctx) => {
       // Barrier: the session does not proceed until the baseline snapshot
       // has completed (failures are logged, never thrown). The promise is
@@ -183,16 +204,33 @@ export function createAgentSnapExtension(deps: AgentSnapExtensionDeps): (pi: Ext
       await promise
     })
 
-    pi.on("agent_settled", async (_event, ctx) => {
-      scheduler.trigger(ctx.cwd, async () => {
-        try {
-          const snap = await client.create(ctx.cwd, "agent-settled", undefined, { source: "agent-settled", host: HOST })
-          log(`agent-snap: settled snapshot ${snap.id}`)
-        } catch (err) {
-          log(`agent-snap: settled snapshot failed: ${err instanceof Error ? err.message : String(err)}`)
+    if (omp) {
+      pi.setLabel?.("Blink (agent-snap)")
+      pi.on("agent_end", async (event, ctx) => {
+        if ((event as { willContinue?: boolean } | undefined)?.willContinue === true) {
+          return
         }
+        scheduler.trigger(ctx.cwd, async () => {
+          try {
+            const snap = await client.create(ctx.cwd, "agent-end", undefined, { source: "agent-end", host })
+            log(`agent-snap: agent-end snapshot ${snap.id}`)
+          } catch (err) {
+            log(`agent-snap: agent-end snapshot failed: ${err instanceof Error ? err.message : String(err)}`)
+          }
+        })
       })
-    })
+    } else {
+      pi.on("agent_settled", async (_event, ctx) => {
+        scheduler.trigger(ctx.cwd, async () => {
+          try {
+            const snap = await client.create(ctx.cwd, "agent-settled", undefined, { source: "agent-settled", host })
+            log(`agent-snap: settled snapshot ${snap.id}`)
+          } catch (err) {
+            log(`agent-snap: settled snapshot failed: ${err instanceof Error ? err.message : String(err)}`)
+          }
+        })
+      })
+    }
 
     pi.on("session_shutdown", async () => {
       await scheduler.flush()
@@ -223,7 +261,7 @@ export function createAgentSnapExtension(deps: AgentSnapExtensionDeps): (pi: Ext
       description: "Create an agent-snap snapshot of the working tree (optional reason as argument)",
       handler: async (args, ctx) => {
         const reason = args.trim() || "manual"
-        const snap = await client.create(ctx.cwd, reason, undefined, { source: "command", host: HOST })
+        const snap = await client.create(ctx.cwd, reason, undefined, { source: "command", host })
         ctx.ui.notify(`agent-snap: snapshot ${snap.id} created${snap.reused === true ? " (reused)" : ""}`, "info")
       },
     })
@@ -257,7 +295,7 @@ export function createAgentSnapExtension(deps: AgentSnapExtensionDeps): (pi: Ext
       },
     })
 
-    registerRestoreCommand(pi, { restoreClient, scheduler })
+    registerRestoreCommand(pi, { restoreClient, scheduler, host })
   }
 }
 

@@ -82,4 +82,14 @@ The resulting layout — `package.json` with `pi.extensions`, `dist/`, and
 `node_modules/@agent-snap/core` — is what Pi's loader consumes and is
 validated by the repository's pack-check.
 
+### Oh My Pi (OMP) compatibility
+
+The package also declares `omp.extensions: ["dist/extension.js"]` so Oh My Pi
+(`omp`) can load it natively, and `omp` discovers the bundled `skills/`
+directory automatically. When running inside OMP's extension runtime, the
+extension registers `agent_end` instead of `agent_settled` (skipping events
+with `willContinue: true`), sets the label `Blink (agent-snap)`, and records
+host `omp` with source `agent-end` on end-of-turn snapshots. You can link a
+local built checkout with `omp plugin link packages/pi`.
+
 Set `AGENT_SNAP_BIN` if the `agent-snap` binary is not on `PATH`.

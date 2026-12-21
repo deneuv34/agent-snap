@@ -30,6 +30,7 @@ export interface ParsedRestoreCommandArgs {
 export interface RestoreCommandDeps {
   restoreClient?: SnapClient
   scheduler: CoalescedScheduler
+  host?: string
 }
 
 export function formatPiRestorePlanLastLine(plan: SnapRestorePlan): string {
@@ -180,6 +181,7 @@ export function createRestoreCommandHandler(
   deps: RestoreCommandDeps,
 ): (args: string, ctx: ExtensionCommandContext) => Promise<void> {
   const { restoreClient, scheduler } = deps
+  const host = deps.host ?? HOST
 
   return async (args, ctx) => {
     const parsed = parseRestoreCommandArgs(args)
@@ -205,7 +207,7 @@ export function createRestoreCommandHandler(
       await paused
       const confirmation = await confirmRestore(
         restoreClient,
-        { cwd: ctx.cwd, snapshot: parsed.id, scope: parsed.scope, host: HOST },
+        { cwd: ctx.cwd, snapshot: parsed.id, scope: parsed.scope, host },
         async (prompt) => {
           const ok = await ctx.ui.confirm("Confirm restore", prompt)
           if (!ok) return undefined
