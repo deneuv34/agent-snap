@@ -269,9 +269,18 @@ test("packageRelease builds deterministic zip, marketplace.json, and SHA256SUMS,
 
       const zipValidate = await runCommandAsync(agyBin, ["plugin", "validate", zipPath, "--strict", "--json"], agyEnv)
       assert.equal(zipValidate.status, 0, `agy zip validate failed: ${zipValidate.stdout}\n${zipValidate.stderr}`)
-      const zipReport = JSON.parse(zipValidate.stdout) as { findings: unknown[]; components: { hooks: number; mcpServers: number; skills: number } }
+      const zipReport = JSON.parse(zipValidate.stdout) as {
+        findings: unknown[]
+        components: Record<string, number>
+      }
       assert.deepEqual(zipReport.findings, [])
-      assert.deepEqual(zipReport.components, { agents: 0, hooks: 1, mcpServers: 1, rules: 0, sidecars: 0, skills: 3 })
+      assert.equal(zipReport.components.hooks, 1)
+      assert.equal(zipReport.components.mcpServers, 1)
+      assert.equal(zipReport.components.skills, 3)
+      for (const [kind, count] of Object.entries(zipReport.components)) {
+        if (kind === "hooks" || kind === "mcpServers" || kind === "skills") continue
+        assert.equal(count, 0, `unexpected non-zero component count for ${kind}: ${count}`)
+      }
 
       const opensslCheck = spawnSync("openssl", ["version"], { encoding: "utf8" })
       if (opensslCheck.status === 0) {

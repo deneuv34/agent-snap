@@ -35,7 +35,7 @@ that decision, with install and rollback steps.
      `agent_snap_get` / `agent_snap_diff` / `agent_snap_restore_plan` /
      `agent_snap_retention_report` tools and
      `agent-snap-create` / `agent-snap-list` / `agent-snap-get` /
-     `agent-snap-diff` commands).
+     `agent-snap-diff` / `agent-snap-restore` commands).
    - `@agent-snap/claude-code` is a Claude Code plugin. It takes a baseline at
      `SessionStart` and a snapshot at every `Stop`, serves the same six tools
      from a stdio MCP server, and ships Blink skills under `skills/`.
@@ -241,8 +241,9 @@ safety backup (`source: "restore-backup"`), builds a quoted confirmation prompt
 with a fresh six-lowercase-hex-digit code from `node:crypto`, and mints a
 single-use `RestoreConfirmation` only when `ask` returns that exact code. One
 shared `timeoutMs` deadline covers all requests up to `ask`; `AbortSignal`
-applies throughout. No host tool, hook, or CLI command calls `confirmRestore`
-or `SnapClient.restore` yet.
+applies throughout. No agent tool, lifecycle hook, or CLI command calls
+`confirmRestore` or `SnapClient.restore`; in Pi, only the user-typed
+`/agent-snap-restore` TUI command calls them.
 
 `client.retentionReport(cwd, offset?, signal?)` returns one validated page of
 the retention report (section 8.7). It rejects with `SnapProtocolError` for a
@@ -318,8 +319,9 @@ nothing.
 `-32003` means that the recomputed plan is not applicable, `-32004` that the
 request's values come from different plans or backups, and `-32005` that another
 restore holds the worktree's lock. `SnapClient.restore` and the support check
-of `confirmRestore` are the only client paths that start the entry. No host
-tool reaches it yet.
+of `confirmRestore` are the only client paths that start the entry. No agent
+tool or lifecycle hook reaches it; in Pi, only the user-typed
+`/agent-snap-restore` TUI command calls it.
 
 The CLI exposes confirmed restores directly in its own process as
 `agent-snap restore <id> [--cwd <dir>] (--all | --path <path>...)` (it never
@@ -413,10 +415,13 @@ The extension:
   `agent_snap_diff(from, to, offset?, max_patch_bytes?, cwd?)`,
   `agent_snap_restore_plan(id, paths?, offset?, current_tree?, cwd?)`, and
   `agent_snap_retention_report(offset?, cwd?)` tools,
-- registers `agent-snap-create`, `agent-snap-list`, `agent-snap-get <id>`, and
-  `agent-snap-diff <from> <to>` commands,
-- records host `pi` and source `session-start`, `agent-settled`, `tool`, or
-  `command` on each snapshot,
+- registers `agent-snap-create`, `agent-snap-list`, `agent-snap-get <id>`,
+  `agent-snap-diff <from> <to>`, and
+  `agent-snap-restore <id> (--all | <path>...)` commands,
+- records host `pi` and source `session-start`, `agent-settled`, `tool`,
+  `command`, or `restore-backup` on each snapshot (and supports Oh My Pi
+  `omp` via `omp.extensions`, handling `agent_end` with `willContinue !== true`
+  and recording host `omp` and source `agent-end`),
 - ships three Agent Skills under `skills/` (`agent-snap`, `agent-snap-review`,
   and `agent-snap-restore-plan`), declared in `pi.skills`.
 
@@ -560,11 +565,11 @@ AGENT_SNAP_BIN="$PWD/bin/agent-snap" bun run pack-check    # bun pm pack, npm in
 ## Roadmap
 
 - **Restore (`snapshot.restore`)** — the core, its one-shot entry
-  `agent-snap serve --restore`, `SnapClient.restore`, `confirmRestore`, and the
-  interactive CLI command `agent-snap restore` are built. No host tool or
-  command calls `confirmRestore` or `SnapClient.restore` yet. Remaining Phase 5
-  layers: the Pi `/agent-snap-restore` command, the OpenCode plan tool's CLI
-  hint, and Windows support.
+  `agent-snap serve --restore`, `SnapClient.restore`, `confirmRestore`, the
+  interactive CLI command `agent-snap restore`, Pi's `/agent-snap-restore` TUI
+  command and plan-tool hint, and OpenCode's plan-tool CLI hint are built on
+  POSIX. Remaining Phase 5 item: Windows support (a Windows CI job proving
+  process isolation before removing the Windows refusal).
 - Selective retention by age or count. It waits for an operator decision,
   because deleting items while `latest` stays frees no disk.
 

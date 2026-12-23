@@ -1014,3 +1014,153 @@ test("the extension registers no drop tool or command", () => {
   assert.ok(tools.has("agent_snap_retention_report"))
   assert.deepEqual([...tools.keys(), ...commands.keys()].filter((name) => /drop|delete|prune|remove/i.test(name)), [])
 })
+
+test("package.json declares omp.extensions pointing at the built entry", () => {
+  const manifest = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")) as {
+    pi?: { extensions?: string[] }
+    omp?: { extensions?: string[] }
+  }
+  assert.deepEqual(manifest.pi?.extensions, ["dist/extension.js"])
+  assert.deepEqual(manifest.omp?.extensions, ["dist/extension.js"])
+})
+
+test("OMP runtime registers agent_end instead of agent_settled, sets label, records host omp, and skips willContinue", async () => {
+  const creates: Array<{ cwd: string; reason?: string; origin?: { source?: string; host?: string } }> = []
+  const handlers = new Map<string, Array<(event: unknown, ctx: unknown) => unknown>>()
+  const tools = new Map<string, { execute: (...args: unknown[]) => Promise<unknown> }>()
+  const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>()
+  let label: string | undefined
+
+  const client: SnapLike = {
+    async create(cwd, reason, _signal, origin) {
+      creates.push({ cwd, reason, origin })
+      return {
+        id: "20260101T000000.000000000Z-0123456789ab",
+        commit: "0123456789ab",
+        reason: reason ?? "manual",
+        created_at: "2026-01-01T00:00:00Z",
+        reused: false,
+      }
+    },
+    async list() {
+      return []
+    },
+    async get() {
+      throw new Error("unexpected get")
+    },
+    async diff() {
+      throw new Error("unexpected diff")
+    },
+    async restorePlan() {
+      throw new Error("unexpected restorePlan")
+    },
+    async retentionReport() {
+      throw new Error("unexpected retentionReport")
+    },
+    async close() {},
+  }
+
+  const ompPi = {
+    typebox: {},
+    arktype: {},
+    setLabel(next: string) {
+      label = next
+    },
+    on(event: string, handler: (event: unknown, ctx: unknown) => unknown) {
+      const list = handlers.get(event) ?? []
+      list.push(handler)
+      handlers.set(event, list)
+      return () => {}
+    },
+    registerTool(tool: { name: string; execute: (...args: unknown[]) => Promise<unknown> }) {
+      tools.set(tool.name, tool)
+    },
+    registerCommand(name: string, command: { handler: (args: string, ctx: unknown) => Promise<void> }) {
+      commands.set(name, command)
+    },
+  }
+
+  createAgentSnapExtension({ client, coalesceDelayMs: 25 })(ompPi as never)
+
+  assert.equal(label, "Blink (agent-snap)")
+  assert.ok(handlers.has("session_start"))
+  assert.ok(handlers.has("agent_end"))
+  assert.ok(!handlers.has("agent_settled"))
+  assert.ok(handlers.has("session_shutdown"))
+  assert.equal(tools.size, 6)
+  assert.equal(commands.size, 5)
+
+  const ctx = fakeCtx("/omp-repo")
+  await handlers.get("session_start")?.[0]?.({}, ctx)
+  await handlers.get("agent_end")?.[0]?.({ willContinue: true }, ctx)
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.equal(creates.length, 1, "agent_end with willContinue: true must not trigger a snapshot")
+
+  await handlers.get("agent_end")?.[0]?.({}, ctx)
+  await handlers.get("agent_end")?.[0]?.({ willContinue: false }, ctx)
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.equal(creates.length, 2, "burst of agent_end events must coalesce into one snapshot")
+
+  await tools.get("agent_snap_create")?.execute("call-1", { reason: "omp-tool" }, undefined, undefined, ctx)
+  await commands.get("agent-snap-create")?.handler("omp-cmd", ctx)
+  await handlers.get("session_shutdown")?.[0]?.({}, ctx)
+
+  assert.deepEqual(creates, [
+    { cwd: "/omp-repo", reason: "session-start", origin: { source: "session-start", host: "omp" } },
+    { cwd: "/omp-repo", reason: "agent-end", origin: { source: "agent-end", host: "omp" } },
+    { cwd: "/omp-repo", reason: "omp-tool", origin: { source: "tool", host: "omp" } },
+    { cwd: "/omp-repo", reason: "omp-cmd", origin: { source: "command", host: "omp" } },
+  ])
+})
+
+test("standard Pi runtime keeps agent_settled and does not register agent_end", async () => {
+  const creates: Array<{ cwd: string; reason?: string; origin?: { source?: string; host?: string } }> = []
+  const handlers = new Map<string, Array<(event: unknown, ctx: unknown) => unknown>>()
+  const client: SnapLike = {
+    async create(cwd, reason, _signal, origin) {
+      creates.push({ cwd, reason, origin })
+      return {
+        id: "20260101T000000.000000000Z-0123456789ab",
+        commit: "0123456789ab",
+        reason: reason ?? "manual",
+        created_at: "2026-01-01T00:00:00Z",
+        reused: false,
+      }
+    },
+    async list() {
+      return []
+    },
+    async get() {
+      throw new Error("unexpected get")
+    },
+    async diff() {
+      throw new Error("unexpected diff")
+    },
+    async restorePlan() {
+      throw new Error("unexpected restorePlan")
+    },
+    async retentionReport() {
+      throw new Error("unexpected retentionReport")
+    },
+    async close() {},
+  }
+
+  const piApi = {
+    on(event: string, handler: (event: unknown, ctx: unknown) => unknown) {
+      const list = handlers.get(event) ?? []
+      list.push(handler)
+      handlers.set(event, list)
+      return () => {}
+    },
+    registerTool() {},
+    registerCommand() {},
+  }
+
+  createAgentSnapExtension({ client, coalesceDelayMs: 25 })(piApi as never)
+  assert.ok(handlers.has("agent_settled"))
+  assert.ok(!handlers.has("agent_end"))
+  await handlers.get("session_start")?.[0]?.({}, fakeCtx("/pi-repo"))
+  assert.deepEqual(creates, [
+    { cwd: "/pi-repo", reason: "session-start", origin: { source: "session-start", host: "pi" } },
+  ])
+})
